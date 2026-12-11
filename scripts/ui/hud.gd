@@ -170,7 +170,7 @@ func _draw() -> void:
 func _draw_mouse_stick(sz: Vector2) -> void:
 	var center := Vector2(sz.x * 0.5, sz.y - 64.0)
 	var travel := 24.0
-	var stick: Vector2 = flight_input.mouse_stick
+	var stick: Vector2 = flight_input.assist_stick if flight_input.keyboard_steering else flight_input.mouse_stick
 	draw_rect(Rect2(center - Vector2.ONE * 29.0, Vector2.ONE * 58.0), Color(0.05, 0.07, 0.09, 0.44))
 	draw_line(center - Vector2.RIGHT * travel, center + Vector2.RIGHT * travel, C_DIM, 1.0)
 	draw_line(center - Vector2.DOWN * travel, center + Vector2.DOWN * travel, C_DIM, 1.0)
@@ -270,11 +270,11 @@ func _draw_instruments(sz: Vector2) -> void:
 	_txt(Vector2(bar.end.x + 8, ty), "%d%%" % (aircraft.throttle * 100.0), 13, C_TEXT)
 	# 襟翼与刹车
 	var flap := int(roundf(aircraft.flap_target * 2.0))
-	var flap_start := r.end.x - 14.0 - 24.0
+	var flap_start := r.end.x - 14.0 - 15.0
 	_txt(Vector2(flap_start - 34, ty), "襟翼", 12, C_DIM)
-	for i in 3:
+	for i in 2:
 		var fr := Rect2(flap_start + i * 9, ty - 9, 6, 10)
-		if i <= flap and flap > 0:
+		if i < flap:
 			draw_rect(fr, C_AMBER)
 		else:
 			draw_rect(fr, Color(1, 1, 1, 0.16))
@@ -282,14 +282,14 @@ func _draw_instruments(sz: Vector2) -> void:
 	_txt(Vector2(x0 - 126, ty), "刹车", 12, C_AMBER if braking else Color(C_DIM.r, C_DIM.g, C_DIM.b, 0.45))
 
 	# 操纵模式
-	var mode := "鼠标操纵杆"
+	var mode := "鼠标辅助"
 	var mcol := C_DIM
 	if flight_input != null:
 		if not flight_input.assist_enabled:
 			mode = "手动操纵 · 配平 %+d%%" % roundi(flight_input.pitch_trim * 100.0)
 			mcol = C_AMBER
-		elif flight_input.manual > 0.5:
-			mode = "键盘姿态" if not flight_input.holding else "姿态保持"
+		elif flight_input.keyboard_steering:
+			mode = "键盘辅助"
 			mcol = C_CYAN
 	_txt_r(r.position.x + r.size.x - 14, r.position.y + 22, mode, 13, mcol)
 	var gear_color := C_TEXT if aircraft.gear_target_down and aircraft.gear_extension == 1.0 else C_AMBER
@@ -555,7 +555,7 @@ func _terrain_alert(approaching: bool) -> bool:
 # ───────────────────────── 面板 ─────────────────────────
 
 func _draw_loading(sz: Vector2) -> void:
-	_txt_c(sz.x * 0.5, sz.y * 0.46, "苍岭穿越", 40, C_TEXT)
+	_txt_c(sz.x * 0.5, sz.y * 0.46, "云隼", 40, C_TEXT)
 	_txt_c(sz.x * 0.5, sz.y * 0.46 + 34.0, "正在生成地形…", 16, C_DIM)
 	var w := 360.0
 	var bar := Rect2(sz.x * 0.5 - w * 0.5, sz.y * 0.46 + 58.0, w, 4.0)
@@ -564,12 +564,12 @@ func _draw_loading(sz: Vector2) -> void:
 
 
 const HELP_ROWS := [
-	["鼠标", "左右滚转、下拉抬头、上推低头　　中键拖动观察"],
+	["鼠标", "左右转弯、下拉爬升、上推下降　　Z 回中　　中键观察"],
 	["W / S", "油门"],
 	["A / D", "方向舵（地面转向、刀锋修正）"],
-	["↑ ↓", "俯仰　　← →  滚转（松手后保持姿态）"],
+	["↑ ↓", "俯仰　　← →  转弯（辅助开启时，松手回平）"],
 	["空格", "刹车（地面）/ 减速板（空中）　　L  收放起落架"],
-	["F", "襟翼三档　　T  开关飞行辅助　　PgUp / PgDn  手动配平"],
+	["F", "襟翼：收起 / 一档 / 二档　　T  开关飞行辅助　　PgUp / PgDn  手动配平"],
 	["C", "切换追尾 / 座舱视角　　G  切换天气"],
 	["[ / ]", "游戏时间后退 / 前进 30 分钟"],
 	["B", "切换对战　　左键 / Ctrl  机炮　　X  发射已锁定的导引弹"],
@@ -590,8 +590,8 @@ func _draw_help_rows(r: Rect2, y: float) -> float:
 func _draw_start(sz: Vector2) -> void:
 	var r := Rect2(sz.x * 0.5 - 400, sz.y * 0.5 - 296, 800, 592)
 	_box(r, true)
-	_txt_c(sz.x * 0.5, r.position.y + 56, "苍岭穿越", 38, C_TEXT)
-	_txt_c(sz.x * 0.5, r.position.y + 84, "CANYON FLIGHT", 14, C_DIM)
+	_txt_c(sz.x * 0.5, r.position.y + 56, "云隼", 38, C_TEXT)
+	_txt_c(sz.x * 0.5, r.position.y + 84, "CLOUD FALCON", 14, C_DIM)
 	var lines := [
 		"从南岸机场起飞，穿越峡谷，或渡海前往碧湾与云崖机场。",
 		"对战时用雷达搜寻北岭巡逻机，回南岸机场整备。",

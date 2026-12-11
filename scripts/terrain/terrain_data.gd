@@ -1,3 +1,4 @@
+@tool
 extends RefCounted
 ## 地形数据：高度场生成（山脉 + 峡谷雕刻 + 跑道平整）与高度查询。
 ## 坐标约定：+X 向东，-Z 向北，Y 向上；海平面 y = 0。
@@ -655,3 +656,132 @@ func build_canyon_mask_image(size: int = 256) -> Image:
 				v = smoothstep(620.0, 380.0, canyon_distance(x, z))
 			img.set_pixel(i, j, Color(v, v, v))
 	return img
+
+
+## 四通道烘焙地质图（RGBA8，多线程分带构建）：
+## R = 峡谷砂岩遮罩，G = 多尺度曲率（0.5 平地，>0.5 山脊，<0.5 沟谷），
+## B = 8 向地平线天空自遮蔽 AO，A = 同步对齐植被的森林密度遮罩。
+func build_terrain_map_image(size: int = 1024) -> Image:
+	const BANDS := 16
+	var band_rows := ceili(float(size) / BANDS)
+	var bands: Array = []
+	bands.resize(BANDS)
+	parallel_for(BANDS, _terrain_map_band_job.bind(bands, size, band_rows))
+	var full := PackedByteArray()
+	full.resize(size * size * 4)
+	var offset := 0
+	for b in BANDS:
+		var chunk: PackedByteArray = bands[b]
+		if chunk.is_empty():
+			continue
+		for k in chunk.size():
+			full[offset + k] = chunk[k]
+		offset += chunk.size()
+	return Image.create_from_data(size, size, false, Image.FORMAT_RGBA8, full)
+
+
+func _terrain_map_band_job(band: int, out_bands: Array, size: int, band_rows: int) -> void:
+	var j0 := band * band_rows
+	var j1 := mini(j0 + band_rows, size)
+	if j0 >= j1:
+		out_bands[band] = PackedByteArray()
+		return
+	var hs := heights
+	var forest := _forest_mask
+	var has_forest := forest.size() == FOREST_MASK_SIZE * FOREST_MASK_SIZE
+	var buf := PackedByteArray()
+	buf.resize((j1 - j0) * size * 4)
+	var n_max := N - 1
+	var step_f := float(n_max) / float(size)
+	var fstep := float(FOREST_MASK_SIZE - 1) / float(size)
+	# 8 方向与 3 组采样半径（3, 9, 22 格 = 48, 144, 352 m）的整数格偏移及距离倒数
+	const AO_DX := [
+		3, 2, 0, -2, -3, -2, 0, 2,
+		9, 6, 0, -6, -9, -6, 0, 6,
+		22, 16, 0, -16, -22, -16, 0, 16,
+	]
+	const AO_DZ := [
+		0, 2, 3, 2, 0, -2, -3, -2,
+		0, 6, 9, 6, 0, -6, -9, -6,
+		0, 16, 22, 16, 0, -16, -22, -16,
+	]
+	var inv_dist := PackedFloat32Array()
+	inv_dist.resize(24)
+	for k in 24:
+		var dx := float(AO_DX[k]) * CELL
+		var dz := float(AO_DZ[k]) * CELL
+		inv_dist[k] = 1.0 / sqrt(dx * dx + dz * dz)
+
+	var p := 0
+	for j in range(j0, j1):
+		var wz := (j + 0.5) / float(size) * SIZE - HALF
+		var iz := clampi(int((j + 0.5) * step_f), 0, n_max)
+		var row_base := iz * N
+		var in_canyon_z := absf(wz) < MAIN_HALF
+		var cx := canyon_x(wz) if in_canyon_z else 0.0
+		var iz_p2 := mini(iz + 2, n_max) * N
+		var iz_m2 := maxi(iz - 2, 0) * N
+		var iz_p4 := mini(iz + 4, n_max) * N
+		var iz_m4 := maxi(iz - 4, 0) * N
+		var fj0 := clampi(int(j * fstep), 0, FOREST_MASK_SIZE - 1)
+		var fj1 := mini(fj0 + 1, FOREST_MASK_SIZE - 1)
+		for i in size:
+			var ix := clampi(int((i + 0.5) * step_f), 0, n_max)
+			var h_c := hs[row_base + ix]
+			if h_c <= -26.0:
+				buf[p] = 0
+				buf[p + 1] = 128
+				buf[p + 2] = 255
+				buf[p + 3] = 0
+				p += 4
+				continue
+
+			# R：峡谷遮罩
+			var wx := (i + 0.5) / float(size) * SIZE - HALF
+			var cm := 0.0
+			if in_canyon_z and absf(wx - cx) < 1200.0:
+				cm = smoothstep(620.0, 380.0, canyon_distance(wx, wz, cx))
+
+			# G：多尺度曲率（r=2 正交 + r=4√2 对角）
+			var ix_m2 := maxi(ix - 2, 0)
+			var ix_p2 := mini(ix + 2, n_max)
+			var ix_m4 := maxi(ix - 4, 0)
+			var ix_p4 := mini(ix + 4, n_max)
+			var avg2 := 0.25 * (hs[row_base + ix_m2] + hs[row_base + ix_p2] + hs[iz_m2 + ix] + hs[iz_p2 + ix])
+			var avg6 := 0.25 * (hs[iz_m4 + ix_m4] + hs[iz_m4 + ix_p4] + hs[iz_p4 + ix_m4] + hs[iz_p4 + ix_p4])
+			var lap := (h_c - avg2) * 0.55 + (h_c - avg6) * 0.45
+			var curv := clampf(0.5 + lap / 42.0, 0.0, 1.0)
+
+			# B：8 方向地平线天空 AO
+			var sky_sum := 0.0
+			for d in 8:
+				var sx0 := clampi(ix + AO_DX[d], 0, n_max)
+				var sz0 := clampi(iz + AO_DZ[d], 0, n_max)
+				var t0 := maxf(0.0, (hs[sz0 * N + sx0] - h_c) * inv_dist[d])
+				var sx1 := clampi(ix + AO_DX[d + 8], 0, n_max)
+				var sz1 := clampi(iz + AO_DZ[d + 8], 0, n_max)
+				var t1 := maxf(0.0, (hs[sz1 * N + sx1] - h_c) * inv_dist[d + 8])
+				var sx2 := clampi(ix + AO_DX[d + 16], 0, n_max)
+				var sz2 := clampi(iz + AO_DZ[d + 16], 0, n_max)
+				var t2 := maxf(0.0, (hs[sz2 * N + sx2] - h_c) * inv_dist[d + 16])
+				var max_tan := maxf(t0, maxf(t1, t2))
+				sky_sum += 1.0 / sqrt(1.0 + max_tan * max_tan)
+			var sky_ao := clampf(sky_sum * 0.125, 0.0, 1.0)
+
+			# A：对齐树木分布的森林密度（2x2 均值）
+			var f_val := 0
+			if has_forest:
+				var fi0 := clampi(int(i * fstep), 0, FOREST_MASK_SIZE - 1)
+				var fi1 := mini(fi0 + 1, FOREST_MASK_SIZE - 1)
+				var f00 := int(forest[fj0 * FOREST_MASK_SIZE + fi0])
+				var f10 := int(forest[fj0 * FOREST_MASK_SIZE + fi1])
+				var f01 := int(forest[fj1 * FOREST_MASK_SIZE + fi0])
+				var f11 := int(forest[fj1 * FOREST_MASK_SIZE + fi1])
+				f_val = clampi((f00 + f10 + f01 + f11 + 2) >> 2, 0, 255)
+
+			buf[p] = clampi(int(cm * 255.0 + 0.5), 0, 255)
+			buf[p + 1] = clampi(int(curv * 255.0 + 0.5), 0, 255)
+			buf[p + 2] = clampi(int(sky_ao * 255.0 + 0.5), 0, 255)
+			buf[p + 3] = f_val
+			p += 4
+	out_bands[band] = buf

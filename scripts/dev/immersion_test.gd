@@ -138,6 +138,8 @@ func _run() -> void:
 	await _frames(3)
 	_ok(weather.daylight == 0.0, "夜间 23:00 daylight 归零")
 	_ok(game.cockpit._cabin_light.light_energy > 0.35, "夜间座舱微光灯点亮", "energy=%.2f" % game.cockpit._cabin_light.light_energy)
+	var rear_view: SubViewport = game.cockpit._mirror_view
+	_ok(rear_view.render_target_update_mode == SubViewport.UPDATE_ALWAYS, "座舱后视镜连续刷新")
 	var shader_rain: float = game.cockpit._windscreen_mat.get_shader_parameter("rain_strength")
 	_ok(shader_rain > 0.9, "雨天座舱风挡雨痕 Shader 参数激活", "rain=%.2f" % shader_rain)
 	_ok(terrain._lighthouse_rotor.visible, "夜间云崖灯塔旋转光柱可见")
@@ -160,6 +162,66 @@ func _run() -> void:
 	for i in 25:
 		weather.update_camera_effects(cam.camera, 0.05)
 	_ok(weather.cloud_immersion > 0.5, "相机进入云团时平滑提升穿云雾化强度", "immersion=%.2f" % weather.cloud_immersion)
+
+	# 7. 地面四通道地质图、云影绑定、水风浪、跑道番号与机场夜景窗灯
+	var tmap: Image = terrain._terrain_map_image
+	var r_lo := 1.0; var r_hi := 0.0
+	var g_lo := 1.0; var g_hi := 0.0
+	var b_lo := 1.0; var b_hi := 0.0
+	var a_lo := 1.0; var a_hi := 0.0
+	if tmap != null:
+		for j in range(0, tmap.get_height(), 32):
+			for i in range(0, tmap.get_width(), 32):
+				var c := tmap.get_pixel(i, j)
+				r_lo = minf(r_lo, c.r); r_hi = maxf(r_hi, c.r)
+				g_lo = minf(g_lo, c.g); g_hi = maxf(g_hi, c.g)
+				b_lo = minf(b_lo, c.b); b_hi = maxf(b_hi, c.b)
+				a_lo = minf(a_lo, c.a); a_hi = maxf(a_hi, c.a)
+	_ok(tmap != null and tmap.get_width() == 1024 and tmap.get_height() == 1024 and tmap.get_format() == Image.FORMAT_RGBA8,
+		"烘焙地质图为 1024x1024 RGBA8")
+	_ok(r_hi - r_lo > 0.8 and g_hi - g_lo > 0.25 and b_hi - b_lo > 0.20 and a_hi - a_lo > 0.5,
+		"地质图 R/G/B/A 四通道均有有效分布",
+		"dR=%.2f dG=%.2f dB=%.2f dA=%.2f" % [r_hi - r_lo, g_hi - g_lo, b_hi - b_lo, a_hi - a_lo])
+	var has_cloud_tex: bool = (
+		terrain._terrain_mat.get_shader_parameter("cloud_coverage_tex") != null
+		and terrain._water_material.get_shader_parameter("cloud_coverage_tex") != null
+		and terrain._tree_mat.get_shader_parameter("cloud_coverage_tex") != null
+		and terrain._runway_mats[0].get_shader_parameter("cloud_coverage_tex") != null
+	)
+	_ok(has_cloud_tex, "地形、水面、植被与跑道均绑定动态云影贴图")
+	terrain.update_weather_visuals(weather)
+	_ok(
+		float(terrain._terrain_mat.get_shader_parameter("wetness")) > 0.9
+		and float(terrain._terrain_mat.get_shader_parameter("cloud_cover")) > 0.8
+		and float(terrain._water_material.get_shader_parameter("rain_intensity")) > 0.9
+		and float(terrain._water_material.get_shader_parameter("wind_speed")) > 8.0,
+		"天气湿润度、云量、降雨与风速正确同步至地面/水面着色器"
+	)
+	_ok(
+		int(terrain._runway_mats[0].get_shader_parameter("heading_a")) == 9
+		and int(terrain._runway_mats[3].get_shader_parameter("heading_a")) == 18,
+		"东西向/南北向机场跑道正确配置 09/27 与 18/36 番号"
+	)
+	terrain.update_world_lighting(cam.camera.global_position, 0.0, 0.016)
+	_ok(terrain._airport_window_mat.emission_energy_multiplier > 1.8,
+		"夜间塔台与机库门口灯光自发光激活",
+		"energy=%.2f" % terrain._airport_window_mat.emission_energy_multiplier)
+
+	var water: ShaderMaterial = terrain._water_material
+	var flow: Vector2 = water.get_shader_parameter("flow_offset")
+	var swell: Vector2 = water.get_shader_parameter("swell_offset")
+	var shore: float = water.get_shader_parameter("shore_wave_phase")
+	weather.set_preset(0, true)
+	terrain.update_weather_visuals(weather)
+	_ok(water.get_shader_parameter("flow_offset") == flow
+		and water.get_shader_parameter("swell_offset") == swell
+		and water.get_shader_parameter("shore_wave_phase") == shore, "换天气瞬间连续保留水波相位")
+	await _tap(KEY_C)
+	_ok(rear_view.render_target_update_mode == SubViewport.UPDATE_DISABLED, "离开座舱后停止后视渲染")
+	await _frames(2)
+	_ok(water.get_shader_parameter("flow_offset") != flow
+		and water.get_shader_parameter("swell_offset") != swell
+		and water.get_shader_parameter("shore_wave_phase") != shore, "换天气后的水波持续推进")
 
 	print("DONE immersion checks=%d failures=%d" % [checks, fails])
 	quit(1 if fails > 0 else 0)

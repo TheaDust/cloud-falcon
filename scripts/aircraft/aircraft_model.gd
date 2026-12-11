@@ -1,3 +1,4 @@
+@tool
 extends Node3D
 ## 螺旋桨特技飞机的程序化模型（机头朝 -Z，右翼 +X）。
 ## 机身与翼面由截面放样生成；起落架随压缩量伸缩，螺旋桨随发动机转速旋转。
@@ -122,6 +123,10 @@ func _ready() -> void:
 	_build_gear()
 	_build_armament()
 	_build_lights()
+	if Engine.is_editor_hint():
+		_update_gear()
+		set_process(false)
+		return
 	_build_smoke()
 	_build_immersion_fx()
 

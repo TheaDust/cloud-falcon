@@ -5,7 +5,7 @@ extends Node3D
 
 const Aircraft := preload("res://scripts/aircraft/aircraft.gd")
 const Cockpit := preload("res://scripts/aircraft/cockpit.gd")
-const COCKPIT_FOV := 88.0
+const COCKPIT_FOV := 82.0
 const LOOK_YAW_LIMIT := PI * 0.5
 const LOOK_PITCH_LIMIT := PI / 6.0
 const LOOK_SENSITIVITY := 0.0035
@@ -29,6 +29,7 @@ var _orbiting := false
 var _shake_t := 0.0
 var _touchdown_bump := 0.0
 var _cockpit_look := Quaternion.IDENTITY
+var _cockpit_view_angles := Vector2.ZERO
 var _head_offset := Vector3.ZERO
 var _recoil := 0.0
 
@@ -163,20 +164,23 @@ func _update_cockpit_camera(xf: Transform3D, delta: float, bump: float) -> void:
 	var lag := _cockpit_look.angle_to(target)
 	if lag > 0.025:
 		_cockpit_look = target.slerp(_cockpit_look, 0.025 / lag)
-	var buffet := 0.005 * aircraft.stall_buffet if aircraft.stall_warning else 0.0
-	camera.h_offset = sin(_shake_t * 47.0) * buffet
-	camera.v_offset = sin(_shake_t * 61.0 + 1.3) * buffet - bump
+	camera.h_offset = 0.0
+	camera.v_offset = 0.0
 	camera.near = 0.12
 	camera.fov = COCKPIT_FOV
 	var panel_active: bool = flight_input != null and bool(flight_input.panel_pointer_active)
 	var head_target := Vector3.ZERO
 	if not panel_active and not aircraft.on_ground:
-		var head_y := clampf(-(aircraft.g_load - 1.0) * 0.009, -0.042, 0.028)
-		var head_x := clampf(aircraft.cmd_aileron * 0.014 - aircraft.beta * 0.05, -0.024, 0.024)
-		var head_z := clampf((aircraft.engine_power - 0.5) * 0.014 - aircraft.airbrake * 0.014 + _recoil * 0.016, -0.016, 0.026)
+		var head_y := clampf(-(aircraft.g_load - 1.0) * 0.006, -0.026, 0.018)
+		var head_x := clampf(aircraft.cmd_aileron * 0.010 - aircraft.beta * 0.035, -0.016, 0.016)
+		var head_z := clampf((aircraft.engine_power - 0.5) * 0.010 - aircraft.airbrake * 0.010 + _recoil * 0.012, -0.012, 0.018)
 		head_target = Vector3(head_x, head_y, head_z)
+	if not panel_active:
+		head_target.y -= bump * 0.5
 	_head_offset = head_target if _snap else _head_offset.lerp(head_target, 1.0 - exp(-delta * 10.0))
-	var view := Basis(Vector3.UP, -look_yaw) * Basis(Vector3.RIGHT, look_pitch - 0.12)
+	var view_angles := Vector2(look_yaw, look_pitch)
+	_cockpit_view_angles = view_angles if _snap else _cockpit_view_angles.lerp(view_angles, 1.0 - exp(-delta * 18.0))
+	var view := Basis(Vector3.UP, -_cockpit_view_angles.x) * Basis(Vector3.RIGHT, _cockpit_view_angles.y - 0.10)
 	camera.global_transform = Transform3D(Basis(_cockpit_look) * view, xf * (Cockpit.EYE + _head_offset))
 	_snap = false
 

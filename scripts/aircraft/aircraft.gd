@@ -66,6 +66,7 @@ const GEAR := [
 ## 静置时重心离地高度（主轮压缩 0.256 m、前轮 0.092 m，机头微抬约 1.5°）
 const REST_HEIGHT := 1.495
 const GEAR_TRAVEL_TIME := 1.25
+const PARKING_HOLD_SPEED := 0.2  ## 车轮近乎静止时进入静摩擦保持（m/s）
 
 # ── 机体外形检查点（触地即坠毁）──
 const HULL_POINTS := [
@@ -377,6 +378,17 @@ func _step_gear(delta: float) -> void:
 		_stopped_time = 0.0
 	if throttle > 0.15:
 		parking_brake = false
+	var main_wheels_in_contact := gear_compression[0] > 0.0 and gear_compression[1] > 0.0
+	_set_ground_hold(main_wheels_in_contact and speed < PARKING_HOLD_SPEED and (parking_brake or brake_input >= 1.0))
+
+
+func _set_ground_hold(held: bool) -> void:
+	if axis_lock_linear_x == held:
+		return
+	# 静摩擦抵消小外力，垂直悬挂仍可活动。
+	axis_lock_linear_x = held
+	axis_lock_linear_z = held
+	axis_lock_angular_y = held
 
 
 func _update_telemetry(_delta: float) -> void:
@@ -440,6 +452,7 @@ func repair() -> void:
 func reset_to(xf: Transform3D, initial_speed: float = 0.0) -> void:
 	is_crashed = false
 	repair()
+	_set_ground_hold(false)
 	freeze = false
 	_took_off_reported = false
 	cmd_elevator = 0.0

@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://bmns74e30rlav"]
+
+[ext_resource type="Script" uid="uid://b602wyas2daih" path="res://scripts/aircraft/aircraft_model.gd" id="1_model"]
+
+[node name="Model" type="Node3D" unique_id=735816943]
+script = ExtResource("1_model")

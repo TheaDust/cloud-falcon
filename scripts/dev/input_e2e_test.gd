@@ -133,8 +133,17 @@ func _run() -> void:
 	_ok(_game.state == _game.State.READY, "加载完成后停在跑道待命", "state=%s" % _game.state)
 	_ok(not _game.has_node("Course"), "自由飞行场景没有赛道节点")
 	# 无风科目使用固定晴朗条件，最后再单独检查自动变化。
-	_game.weather.set_preset(0, true)
 	_game.weather._minutes_until_weather_change = INF
+	_game.weather.set_preset(2, true)
+	await _wait(1.0)
+	var parked_at := _ac.global_position
+	var parked_heading := _ac.heading
+	await _wait(15.0)
+	var drift := _ac.global_position - parked_at
+	var yaw_drift := absf(wrapf(_ac.heading - parked_heading, -180.0, 180.0))
+	_ok(_ac.on_ground and _ac.parking_brake and _ac.wind_velocity.length() > 3.0 and Vector2(drift.x, drift.z).length() < 0.01 and yaw_drift < 0.1,
+		"侧风下驻车维持位置和机头朝向", "水平偏移=%.3f m 航向变化=%.2f°" % [Vector2(drift.x, drift.z).length(), yaw_drift])
+	_game.weather.set_preset(0, true)
 
 	_stick(0.0, 0.0)
 	await _wait(0.3)
@@ -156,8 +165,10 @@ func _run() -> void:
 	await _tap(KEY_L)
 	_ok(_ac.gear_target_down and _ac.gear_extension == 1.0, "地面承重时锁定起落架")
 	var t0 := _ac.throttle
+	var taxi_start := _ac.global_position
 	await _hold(KEY_W, 1.0)
 	_ok(_ac.throttle > t0 + 0.3, "W 加油门", "%.2f -> %.2f" % [t0, _ac.throttle])
+	_ok(not _ac.parking_brake and _ac.global_position.distance_to(taxi_start) > 0.2, "加油门解除驻车并开始滑行")
 	var t1 := _ac.throttle
 	await _hold(KEY_S, 0.5)
 	_ok(_ac.throttle < t1 - 0.1, "S 减油门", "%.2f -> %.2f" % [t1, _ac.throttle])
@@ -168,40 +179,57 @@ func _run() -> void:
 	await _wait(1.5)
 	_ok(absf(rad_to_deg(_ac.bank_angle)) < 6.0 and absf(_fi._body_rates().y) < 0.1, "鼠标居中时没有主动滚转或俯仰")
 
-	# ── 鼠标横向 ──
+	# ── 鼠标细调、持续转弯和回中 ──
+	_stick(0.06, -0.06)
+	await _wait(0.4)
+	_ok(_fi.assist_stick.is_zero_approx(), "中心小幅抖动留在死区")
+	var heading := _ac.heading
 	_stick(0.65, 0.0)
-	await _wait(0.45)
-	var bank := _ac.bank_angle
-	_ok(bank > deg_to_rad(8.0), "鼠标右移让飞机右滚", "bank=%.1f deg" % rad_to_deg(bank))
-	await _wait(0.55)
-	var sustained_bank := rad_to_deg(_ac.bank_angle)
-	_ok(sustained_bank > rad_to_deg(bank) + 8.0 and sustained_bank < 38.0, "持续右压能建立坡度，滚转速度适合微调", "bank=%.1f deg" % sustained_bank)
-	_stick(0.0, 0.0)
-	await _wait(1.0)
-	_ok(_ac.bank_angle > deg_to_rad(20.0) and absf(_fi._body_rates().x) < 0.15, "回中停止主动滚转并保有坡度", "bank=%.1f deg roll_rate=%.2f" % [rad_to_deg(_ac.bank_angle), _fi._body_rates().x])
+	await _wait(1.8)
+	var bank := rad_to_deg(_ac.bank_angle)
+	var turn_start := _ac.heading
+	await _wait(2.0)
+	_ok(bank > 12.0 and bank < 30.0 and absf(rad_to_deg(_ac.bank_angle) - bank) < 4.0
+		and angle_difference(deg_to_rad(heading), deg_to_rad(turn_start)) > 0.03
+		and angle_difference(deg_to_rad(turn_start), deg_to_rad(_ac.heading)) > 0.06,
+		"固定右杆持续转弯，坡度趋于稳定", "bank=%.1f → %.1f heading=%.1f → %.1f" % [bank, rad_to_deg(_ac.bank_angle), turn_start, _ac.heading])
+	await _tap(KEY_Z)
+	await _wait(1.7)
+	_ok(_fi.mouse_stick.is_zero_approx() and absf(rad_to_deg(_ac.bank_angle)) < 5.0, "Z 回中并恢复水平", "bank=%.1f" % rad_to_deg(_ac.bank_angle))
 	_stick(-0.65, 0.0)
-	await _wait(0.45)
-	_ok(_fi._body_rates().x < -0.2, "鼠标左移让飞机左滚")
+	await _wait(1.5)
+	_ok(_ac.bank_angle < deg_to_rad(-12.0), "向左移杆可建立左坡度")
 
 	# ── 鼠标纵向 ──
 	_air(Vector3(0.0, 2000.0, 0.0), Vector3.FORWARD, 70.0, 0.7)
 	_stick(0.0, 0.65)
-	await _wait(0.7)
-	_ok(rad_to_deg(_ac.pitch_angle) > 3.0 and rad_to_deg(_ac.pitch_angle) < 9.0, "鼠标下拉让机头平缓抬起", "pitch=%.1f deg" % rad_to_deg(_ac.pitch_angle))
-	var pitch := _ac.pitch_angle
+	await _wait(3.0)
+	_ok(_ac.vertical_speed > 3.0 and rad_to_deg(_ac.pitch_angle) < 16.0, "固定拉杆建立稳定爬升", "pitch=%.1f vy=%.1f" % [rad_to_deg(_ac.pitch_angle), _ac.vertical_speed])
 	_stick(0.0, -0.65)
-	await _wait(0.7)
-	_ok(_ac.pitch_angle < pitch - deg_to_rad(3.0), "鼠标上推让机头压下", "pitch=%.1f deg" % rad_to_deg(_ac.pitch_angle))
-	_stick(0.0, 0.0)
-	await _wait(0.5)
+	await _wait(3.0)
+	_ok(_ac.vertical_speed < -3.0 and rad_to_deg(_ac.pitch_angle) > -16.0, "固定推杆建立稳定下降", "pitch=%.1f vy=%.1f" % [rad_to_deg(_ac.pitch_angle), _ac.vertical_speed])
 
-	# ── 方向键接管姿态 ──
+	# ── 方向键连续操纵与鼠标接回 ──
+	_air(Vector3(0.0, 2000.0, 0.0), Vector3.FORWARD, 70.0, 0.7)
+	_stick(-0.65, 0.0)
+	await _wait(0.3)
 	_key(KEY_RIGHT, true)
-	await _wait(1.0)
-	_ok(_fi.manual > 0.5 and rad_to_deg(_ac.bank_angle) > 15.0, "方向键接管姿态并滚转", "manual=%.2f bank=%.1f" % [_fi.manual, rad_to_deg(_ac.bank_angle)])
+	await _frames(4)
+	_ok(_fi.keyboard_steering and _fi.assist_stick.x < 0.2, "方向键短按只给部分输入")
+	await _wait(2.5)
+	bank = rad_to_deg(_ac.bank_angle)
+	turn_start = _ac.heading
+	await _wait(2.5)
+	_ok(bank > 25.0 and _ac.bank_angle < deg_to_rad(54.0) and absf(rad_to_deg(_ac.bank_angle) - bank) < 6.0
+		and angle_difference(deg_to_rad(turn_start), deg_to_rad(_ac.heading)) > 0.10,
+		"持续按住方向键可以连续转弯", "bank=%.1f → %.1f heading=%.1f → %.1f" % [bank, rad_to_deg(_ac.bank_angle), turn_start, _ac.heading])
 	_key(KEY_RIGHT, false)
-	await _wait(0.25)
-	_ok(_fi.holding, "松手后进入姿态保持", "holding=%s" % _fi.holding)
+	await _wait(2.0)
+	_ok(_fi.keyboard_steering and absf(rad_to_deg(_ac.bank_angle)) < 5.0, "松开方向键回平，停留在一侧的鼠标杆位不会重新生效", "bank=%.1f" % rad_to_deg(_ac.bank_angle))
+	_stick(0.55, 0.0)
+	await _wait(1.4)
+	_ok(not _fi.keyboard_steering and _ac.bank_angle > deg_to_rad(8.0), "主动移动鼠标可恢复鼠标操纵")
+	_stick(0.0, 0.0)
 	_air(Vector3(0.0, 2000.0, 0.0), Vector3.FORWARD, 70.0, 0.7)
 
 	# ── 视角 / 辅助 / 襟翼 ──

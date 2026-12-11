@@ -7,6 +7,10 @@ const MINUTES_PER_DAY := 1440.0
 const MINUTES_PER_SECOND := 1.0
 const TIME_STEP_MINUTES := 30.0
 const WEATHER_INTERVAL_MINUTES := Vector2(60.0, 120.0)
+const CLOUD_BOTTOM := 1020.0
+const CLOUD_TOP := 1760.0
+const CLOUD_TILE_SIZE := 16000.0
+const CLOUD_BOX_SIZE := Vector3(24000.0, 14000.0, 24000.0)
 const PRESETS := [
 	{"name": "晴朗", "wind": Vector3.ZERO, "gust": 0.0, "cover": 0.0, "rain": 0.0},
 	{"name": "阵风", "wind": Vector3(-4.0, 0.0, 5.0), "gust": 1.3, "cover": 0.35, "rain": 0.0},
@@ -33,11 +37,15 @@ var _sky: ProceduralSkyMaterial
 var _clear_sky_top: Color
 var _clear_horizon: Color
 var _rain_particles: CPUParticles3D
-var _rain_material: StandardMaterial3D
-var _clouds: MultiMeshInstance3D
+var _rain_material: ShaderMaterial
+var _clouds: MeshInstance3D
 var _cloud_material: ShaderMaterial
+var _cloud_coverage_image: Image
+var cloud_coverage_texture: ImageTexture
+var sun_direction := Vector3(0.4, 0.8, 0.3)
+var sun_color := Color(1.0, 0.95, 0.88)
+var _cloud_wind_offset := Vector2.ZERO
 var _cloud_centers := PackedVector3Array()
-var _cloud_radii := PackedFloat32Array()
 
 
 func _ready() -> void:
@@ -45,22 +53,23 @@ func _ready() -> void:
 	_clear_sky_top = _sky.sky_top_color
 	_clear_horizon = _sky.sky_horizon_color
 
-	_rain_material = StandardMaterial3D.new()
-	_rain_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_rain_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	var drop := BoxMesh.new()
-	drop.size = Vector3(0.011, 0.42, 0.011)
+	_rain_material = ShaderMaterial.new()
+	_rain_material.shader = preload("res://shaders/rain_streak.gdshader")
+	var drop := QuadMesh.new()
+	drop.size = Vector2(0.029, 1.0)
 
 	_rain_particles = CPUParticles3D.new()
 	_rain_particles.name = "Rain"
 	_rain_particles.emitting = false
-	_rain_particles.amount = 1300
+	_rain_particles.amount = 1800
 	_rain_particles.lifetime = 0.55
 	_rain_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	_rain_particles.emission_box_extents = Vector3(19.0, 12.0, 19.0)
 	_rain_particles.gravity = Vector3.ZERO
 	_rain_particles.spread = 3.0
 	_rain_particles.particle_flag_align_y = true
+	_rain_particles.scale_amount_min = 0.65
+	_rain_particles.scale_amount_max = 1.28
 	_rain_particles.mesh = drop
 	_rain_particles.material_override = _rain_material
 	_rain_particles.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -125,6 +134,9 @@ func advance(delta: float) -> void:
 
 	var previous_cover := _cover
 	_cover = move_toward(_cover, target.cover, 0.14 * delta)
+	_cloud_wind_offset += (Vector2(_wind.x, _wind.z) * 1.4 + Vector2(6.0, -3.5)) * delta
+	if _cloud_material != null:
+		_cloud_material.set_shader_parameter("wind_offset", _cloud_wind_offset)
 	if _cover != previous_cover or int(time_minutes) != previous_minute:
 		_update_lighting()
 
@@ -133,13 +145,18 @@ func _update_lighting() -> void:
 	# 06:00 从东侧升起，18:00 从西侧落下。
 	var angle := (time_minutes / MINUTES_PER_DAY - 0.25) * TAU
 	var to_sun := Vector3(cos(angle), 0.84 * sin(angle), 0.38).normalized()
-	var daylight := smoothstep(-0.18, 0.22, to_sun.y)
-	self.daylight = daylight
+	daylight = smoothstep(-0.18, 0.22, to_sun.y)
+	sun_direction = to_sun
 	var direct_light := smoothstep(-0.03, 0.30, to_sun.y)
 	var twilight := (1.0 - smoothstep(0.03, 0.27, absf(to_sun.y))) * (1.0 - 0.72 * _cover)
 	sun.basis = Basis.looking_at(-to_sun)
 	sun.light_color = Color(1.0, 0.95, 0.88).lerp(Color(1.0, 0.62, 0.37), twilight)
+	sun_color = sun.light_color
 	sun.light_energy = direct_light * lerpf(1.15, 0.35, _cover)
+	# 太阳光强为零时，阴影图不会影响画面。
+	var casts_shadows := direct_light > 0.0
+	if sun.shadow_enabled != casts_shadows:
+		sun.shadow_enabled = casts_shadows
 
 	var day_top := _clear_sky_top.lerp(Color(0.31, 0.35, 0.41), _cover)
 	var day_horizon := _clear_horizon.lerp(Color(0.58, 0.62, 0.65), _cover)
@@ -158,14 +175,15 @@ func _update_lighting() -> void:
 	environment.ambient_light_color = Color(0.36, 0.45, 0.61).lerp(Color(0.80, 0.82, 0.86), daylight)
 	environment.ambient_light_energy = lerpf(0.26, lerpf(0.55, 0.42, _cover), daylight)
 	if _cloud_material != null:
-		var clear_cloud := Color(0.95, 0.97, 1.0)
-		var storm_cloud := Color(0.54, 0.59, 0.65)
-		var day_cloud := clear_cloud.lerp(storm_cloud, _cover * 0.85)
-		var night_cloud := Color(0.16, 0.21, 0.30)
-		var cloud_col := night_cloud.lerp(day_cloud, daylight)
-		cloud_col = cloud_col.lerp(Color(0.98, 0.66, 0.46), twilight * 0.55)
-		_cloud_material.set_shader_parameter("cloud_tint", cloud_col)
-		_cloud_material.set_shader_parameter("cloud_alpha", lerpf(0.32, 0.78, _cover))
+		_cloud_material.set_shader_parameter("sun_dir", to_sun)
+		_cloud_material.set_shader_parameter("sun_color", sun.light_color)
+		_cloud_material.set_shader_parameter("sky_top_color", _sky.sky_top_color)
+		_cloud_material.set_shader_parameter("sky_horizon_color", _sky.sky_horizon_color)
+		_cloud_material.set_shader_parameter("fog_color", environment.fog_light_color)
+		_cloud_material.set_shader_parameter("fog_density", environment.fog_density)
+		_cloud_material.set_shader_parameter("cloud_cover", lerpf(0.24, 0.90, _cover))
+		_cloud_material.set_shader_parameter("daylight", daylight)
+		_cloud_material.set_shader_parameter("twilight", twilight)
 
 
 func wind_at(position: Vector3, agl: float) -> Vector3:
@@ -197,81 +215,168 @@ func wind_at(position: Vector3, agl: float) -> Vector3:
 
 
 func _build_clouds() -> void:
-	var cloud_rng := RandomNumberGenerator.new()
-	cloud_rng.seed = 20261210
-	var clusters := 40
-	var puffs_per_cluster := 7
-	var transforms: Array[Transform3D] = []
-	var customs: Array[Color] = []
+	const COV_RES := 256
+	const DET_RES := 256
 
-	for c in clusters:
-		var cx := cloud_rng.randf_range(-13500.0, 13500.0)
-		var cz := cloud_rng.randf_range(-11000.0, 11000.0)
-		var cy := cloud_rng.randf_range(790.0, 1180.0)
-		if _near_any_airport(Vector2(cx, cz), 1500.0):
-			cy = maxf(cy, 980.0)
-		for p in puffs_per_cluster:
-			var offset := Vector3(
-				cloud_rng.randf_range(-520.0, 520.0),
-				cloud_rng.randf_range(-55.0, 75.0),
-				cloud_rng.randf_range(-520.0, 520.0)
-			)
-			var center := Vector3(cx, cy, cz) + offset
-			var radius := cloud_rng.randf_range(125.0, 255.0)
-			var scale := Vector3(radius * 2.2, radius * 1.25, 1.0)
-			transforms.append(Transform3D(Basis.from_scale(scale), center))
-			customs.append(Color(cloud_rng.randf(), radius, 0.0, 1.0))
-			_cloud_centers.append(center)
-			_cloud_radii.append(radius)
+	var n_cov := FastNoiseLite.new()
+	n_cov.seed = 20261210
+	n_cov.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_cov.frequency = 0.012
+	n_cov.fractal_octaves = 4
+	var raw_cov := n_cov.get_seamless_image(COV_RES, COV_RES)
+
+	var n_height := FastNoiseLite.new()
+	n_height.seed = 7711
+	n_height.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_height.frequency = 0.022
+	n_height.fractal_octaves = 3
+	var raw_h := n_height.get_seamless_image(COV_RES, COV_RES)
+
+	var lo := 1.0
+	var hi := 0.0
+	for y in COV_RES:
+		for x in COV_RES:
+			var v := raw_cov.get_pixel(x, y).r
+			lo = minf(lo, v)
+			hi = maxf(hi, v)
+	var span := maxf(hi - lo, 0.05)
+
+	_cloud_coverage_image = Image.create(COV_RES, COV_RES, false, Image.FORMAT_RG8)
+	var best_pt := Vector2.ZERO
+	var best_val := -1.0
+	for y in COV_RES:
+		for x in COV_RES:
+			var r := clampf((raw_cov.get_pixel(x, y).r - lo) / span, 0.0, 1.0)
+			var g := raw_h.get_pixel(x, y).r
+			_cloud_coverage_image.set_pixel(x, y, Color(r, g, 0.0, 1.0))
+			if r > best_val:
+				best_val = r
+				best_pt = Vector2(x, y)
+			if r >= 0.74 and (x % 16 == 0) and (y % 16 == 0):
+				var wx := float(x) / COV_RES * CLOUD_TILE_SIZE
+				var wz := float(y) / COV_RES * CLOUD_TILE_SIZE
+				if wx > CLOUD_TILE_SIZE * 0.5:
+					wx -= CLOUD_TILE_SIZE
+				if wz > CLOUD_TILE_SIZE * 0.5:
+					wz -= CLOUD_TILE_SIZE
+				_cloud_centers.append(Vector3(wx, 1320.0, wz))
+	if _cloud_centers.is_empty():
+		var wx := best_pt.x / COV_RES * CLOUD_TILE_SIZE
+		var wz := best_pt.y / COV_RES * CLOUD_TILE_SIZE
+		if wx > CLOUD_TILE_SIZE * 0.5:
+			wx -= CLOUD_TILE_SIZE
+		if wz > CLOUD_TILE_SIZE * 0.5:
+			wz -= CLOUD_TILE_SIZE
+		_cloud_centers.append(Vector3(wx, 1320.0, wz))
+
+	var n_fbm := FastNoiseLite.new()
+	n_fbm.seed = 31415
+	n_fbm.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n_fbm.frequency = 0.015
+	n_fbm.fractal_octaves = 4
+	var raw_fbm := n_fbm.get_seamless_image(DET_RES, DET_RES)
+
+	var n_worley := FastNoiseLite.new()
+	n_worley.seed = 27182
+	n_worley.noise_type = FastNoiseLite.TYPE_CELLULAR
+	n_worley.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
+	n_worley.frequency = 0.020
+	n_worley.fractal_octaves = 2
+	var raw_worley := n_worley.get_seamless_image(DET_RES, DET_RES)
+
+	var n_erode := FastNoiseLite.new()
+	n_erode.seed = 98765
+	n_erode.noise_type = FastNoiseLite.TYPE_CELLULAR
+	n_erode.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
+	n_erode.frequency = 0.038
+	n_erode.fractal_octaves = 2
+	var raw_erode := n_erode.get_seamless_image(DET_RES, DET_RES)
+
+	var detail_img := Image.create(DET_RES, DET_RES, false, Image.FORMAT_RGB8)
+	for y in DET_RES:
+		for x in DET_RES:
+			var r := raw_fbm.get_pixel(x, y).r
+			var g := 1.0 - raw_worley.get_pixel(x, y).r
+			var b := 1.0 - raw_erode.get_pixel(x, y).r
+			detail_img.set_pixel(x, y, Color(r, g, b, 1.0))
 
 	_cloud_material = ShaderMaterial.new()
 	_cloud_material.shader = preload("res://shaders/cloud.gdshader")
-	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE
-	quad.material = _cloud_material
+	_cloud_material.render_priority = -10
+	cloud_coverage_texture = ImageTexture.create_from_image(_cloud_coverage_image)
+	_cloud_material.set_shader_parameter("coverage_tex", cloud_coverage_texture)
+	_cloud_material.set_shader_parameter("detail_tex", ImageTexture.create_from_image(detail_img))
 
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.use_custom_data = true
-	mm.mesh = quad
-	mm.instance_count = transforms.size()
-	for i in transforms.size():
-		mm.set_instance_transform(i, transforms[i])
-		mm.set_instance_custom_data(i, customs[i])
-
-	_clouds = MultiMeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = CLOUD_BOX_SIZE
+	_clouds = MeshInstance3D.new()
 	_clouds.name = "Clouds"
-	_clouds.multimesh = mm
+	_clouds.mesh = box
+	_clouds.material_override = _cloud_material
 	_clouds.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_clouds.extra_cull_margin = 400.0
+	_clouds.extra_cull_margin = 16000.0
+	_clouds.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	_clouds.position = Vector3(0.0, (CLOUD_BOTTOM + CLOUD_TOP) * 0.5, 0.0)
 	add_child(_clouds)
 
 
-static func _near_any_airport(pos: Vector2, min_dist: float) -> bool:
-	for airport in TerrainData.AIRPORTS:
-		if pos.distance_to(airport.center) < min_dist:
-			return true
-	return false
+func cloud_cover_param() -> float:
+	return lerpf(0.24, 0.90, _cover)
+
+
+func cloud_wind_offset() -> Vector2:
+	return _cloud_wind_offset
+
+
+func current_wind() -> Vector3:
+	return _wind
+
+
+func gust_strength() -> float:
+	return _gust
+
+
+func _sample_coverage_at(world_xz: Vector2) -> Vector2:
+	if _cloud_coverage_image == null:
+		return Vector2.ZERO
+	var res := _cloud_coverage_image.get_width()
+	var uv := (world_xz - _cloud_wind_offset) / CLOUD_TILE_SIZE
+	var fx := fposmod(uv.x, 1.0) * res
+	var fz := fposmod(uv.y, 1.0) * res
+	var ix := int(fx) % res
+	var iz := int(fz) % res
+	var tx := fx - floorf(fx)
+	var tz := fz - floorf(fz)
+	var ix1 := (ix + 1) % res
+	var iz1 := (iz + 1) % res
+	var c00 := _cloud_coverage_image.get_pixel(ix, iz)
+	var c10 := _cloud_coverage_image.get_pixel(ix1, iz)
+	var c01 := _cloud_coverage_image.get_pixel(ix, iz1)
+	var c11 := _cloud_coverage_image.get_pixel(ix1, iz1)
+	var r := lerpf(lerpf(c00.r, c10.r, tx), lerpf(c01.r, c11.r, tx), tz)
+	var g := lerpf(lerpf(c00.g, c10.g, tx), lerpf(c01.g, c11.g, tx), tz)
+	return Vector2(r, g)
 
 
 func update_camera_effects(camera: Camera3D, delta: float) -> void:
-	if camera == null or _cloud_centers.is_empty():
+	if camera == null or _cloud_coverage_image == null:
 		cloud_immersion = 0.0
 		return
 	var cam_pos := camera.global_position
-	var max_immersion := 0.0
-	if cam_pos.y > 600.0 and cam_pos.y < 1450.0:
-		for i in _cloud_centers.size():
-			var c := _cloud_centers[i]
-			var r := _cloud_radii[i]
-			var d_vec := cam_pos - c
-			var horiz := sqrt(d_vec.x * d_vec.x + d_vec.z * d_vec.z)
-			var vert := absf(d_vec.y)
-			if horiz < r * 1.15 and vert < r * 0.72:
-				var factor := (1.0 - horiz / (r * 1.15)) * (1.0 - vert / (r * 0.72))
-				max_immersion = maxf(max_immersion, clampf(factor * 1.6, 0.0, 1.0))
-	var cover_weight := lerpf(0.55, 1.0, _cover)
-	var target := max_immersion * cover_weight
+	if _clouds != null:
+		_clouds.global_position = Vector3(cam_pos.x, (CLOUD_BOTTOM + CLOUD_TOP) * 0.5, cam_pos.z)
+
+	var target := 0.0
+	if cam_pos.y > CLOUD_BOTTOM and cam_pos.y < CLOUD_TOP:
+		var h := (cam_pos.y - CLOUD_BOTTOM) / (CLOUD_TOP - CLOUD_BOTTOM)
+		var cover_param := lerpf(0.24, 0.90, _cover)
+		var cov := _sample_coverage_at(Vector2(cam_pos.x, cam_pos.z))
+		var base_threshold := lerpf(0.64, 0.14, cover_param)
+		var local_cov := smoothstep(0.0, 0.65, clampf((cov.x - base_threshold) / maxf(1.0 - base_threshold, 0.18), 0.0, 1.0))
+		if local_cov > 0.01:
+			var top_h := lerpf(0.55, 0.98, clampf(local_cov * 0.65 + cov.y * 0.45, 0.0, 1.0))
+			var height_grad := smoothstep(0.0, 0.16, h) * (1.0 - smoothstep(top_h * 0.48, top_h, h))
+			target = clampf(local_cov * height_grad * lerpf(0.75, 1.0, _cover), 0.0, 1.0)
 	cloud_immersion = move_toward(cloud_immersion, target, delta * (2.6 if target > cloud_immersion else 1.9))
 
 
@@ -281,7 +386,10 @@ func draw_rain(camera: Camera3D, velocity: Vector3, wind: Vector3) -> void:
 		return
 	_rain_particles.global_position = camera.global_position + velocity * 0.16 + Vector3.UP * 5.0
 	var fall := Vector3(wind.x, -13.0, wind.z)
+	var fall_speed := fall.length()
 	_rain_particles.direction = fall.normalized()
-	_rain_particles.initial_velocity_min = fall.length() * 0.85
-	_rain_particles.initial_velocity_max = fall.length() * 1.15
-	_rain_material.albedo_color = Color(0.75, 0.80, 0.86, 0.34 * _rain)
+	_rain_particles.initial_velocity_min = fall_speed * 0.85
+	_rain_particles.initial_velocity_max = fall_speed * 1.15
+	_rain_material.set_shader_parameter("fall_speed", fall_speed)
+	_rain_material.set_shader_parameter("camera_velocity", velocity)
+	_rain_material.set_shader_parameter("rain_opacity", _rain * lerpf(0.14, 0.30, daylight))

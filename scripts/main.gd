@@ -5,6 +5,7 @@ const Terrain := preload("res://scripts/terrain/terrain.gd")
 const TerrainData := preload("res://scripts/terrain/terrain_data.gd")
 const Aircraft := preload("res://scripts/aircraft/aircraft.gd")
 const AircraftModel := preload("res://scripts/aircraft/aircraft_model.gd")
+const AircraftModelScene := preload("res://scenes/aircraft_model.tscn")
 const Cockpit := preload("res://scripts/aircraft/cockpit.gd")
 const FlightInput := preload("res://scripts/aircraft/flight_input.gd")
 const FlightCamera := preload("res://scripts/camera/flight_camera.gd")
@@ -27,8 +28,7 @@ var paused := false
 var load_progress := 0.0
 var crash_reason := ""
 
-var terrain: Node3D
-var weather := Weather.new()
+var weather: Weather
 var aircraft: Aircraft
 var model: AircraftModel
 var cockpit: Cockpit
@@ -39,7 +39,8 @@ var audio: FlightAudio
 var combat: Combat
 var radio: Radio
 var hud: Hud
-var sun: DirectionalLight3D
+@onready var terrain: Terrain = $Terrain
+@onready var sun: DirectionalLight3D = $Sun
 
 var _explosion: CPUParticles3D
 var _pause_velocity := Vector3.ZERO
@@ -51,12 +52,11 @@ var _last_approach_airport := ""
 
 
 func _ready() -> void:
-	_setup_environment()
+	weather = Weather.new()
+	weather.environment = $WorldEnvironment.environment
+	weather.sun = sun
 	weather.name = "Weather"
 	add_child(weather)
-	terrain = Terrain.new()
-	terrain.name = "Terrain"
-	add_child(terrain)
 	terrain.build_finished.connect(_on_terrain_ready)
 	terrain.start_build()
 
@@ -84,57 +84,6 @@ func _add_director(path: String, node_name: String) -> void:
 	add_child(director)
 
 
-func _setup_environment() -> void:
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.17, 0.38, 0.76)
-	sky_mat.sky_horizon_color = Color(0.66, 0.77, 0.90)
-	sky_mat.ground_bottom_color = Color(0.30, 0.44, 0.56)
-	sky_mat.ground_horizon_color = Color(0.66, 0.77, 0.90)
-	sky_mat.ground_curve = 0.02
-	sky_mat.sun_angle_max = 40.0
-	sky_mat.sun_curve = 0.12
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
-
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_sky_contribution = 0.55
-	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.92
-	env.tonemap_white = 6.0
-	env.fog_enabled = true
-	env.ssao_enabled = true
-	env.ssao_radius = 1.6
-	env.ssao_intensity = 1.0
-	env.fog_sun_scatter = 0.12
-	env.glow_enabled = true
-	env.glow_intensity = 0.5
-	env.glow_bloom = 0.04
-	env.glow_hdr_threshold = 1.2
-	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.10
-	env.adjustment_contrast = 1.04
-
-	var we := WorldEnvironment.new()
-	we.name = "WorldEnvironment"
-	we.environment = env
-	add_child(we)
-
-	sun = DirectionalLight3D.new()
-	sun.name = "Sun"
-	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 3000.0
-	sun.shadow_bias = 0.03
-	sun.shadow_normal_bias = 1.5
-	add_child(sun)
-	weather.environment = env
-	weather.sun = sun
-
-
 # ───────────────────────── 初始化 ─────────────────────────
 
 func _on_terrain_ready() -> void:
@@ -142,8 +91,7 @@ func _on_terrain_ready() -> void:
 	aircraft.name = "Aircraft"
 	aircraft.terrain = terrain
 	add_child(aircraft)
-	model = AircraftModel.new()
-	model.name = "Model"
+	model = AircraftModelScene.instantiate() as AircraftModel
 	model.aircraft = aircraft
 	aircraft.add_child(model)
 
@@ -213,6 +161,8 @@ func _on_terrain_ready() -> void:
 	hud.flight_input = flight_input
 	hud.camera = camera_rig.camera
 	hud.map_texture = terrain.minimap_texture
+	terrain.bind_weather(weather)
+	terrain.update_weather_visuals(weather)
 
 	_make_explosion()
 	aircraft.reset_to(_runway_start(), 0.0)
@@ -262,12 +212,14 @@ func _process(delta: float) -> void:
 		load_progress = terrain.load_progress
 		return
 	model.smoke = stunts.smoke and state == State.FLYING
-	cockpit.update_panel(camera_rig.camera, flight_input.pointer_position, flight_input.panel_pointer_active, delta)
+	cockpit.update_panel(camera_rig.camera, flight_input.pointer_position, flight_input.panel_pointer_active)
 	if not paused:
 		weather.draw_rain(camera_rig.camera, aircraft.linear_velocity, aircraft.wind_velocity)
-		weather.update_camera_effects(camera_rig.camera, delta)
+		var active_cam := get_viewport().get_camera_3d()
+		weather.update_camera_effects(active_cam if active_cam != null else camera_rig.camera, delta)
 		terrain.update_water_wake(aircraft.get_global_transform_interpolated().origin, aircraft.linear_velocity, delta, state == State.FLYING)
 		terrain.update_world_lighting(camera_rig.camera.global_position, weather.daylight, delta)
+		terrain.update_weather_visuals(weather, delta)
 		if state == State.FLYING:
 			if _last_weather_preset != weather.preset:
 				_last_weather_preset = weather.preset

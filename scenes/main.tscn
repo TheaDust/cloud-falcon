@@ -1,6 +1,56 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="PackedScene" path="res://scenes/map.tscn" id="2_map"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_daylight"]
+resource_local_to_scene = true
+sky_top_color = Color(0.17, 0.38, 0.76, 1)
+sky_horizon_color = Color(0.66, 0.77, 0.90, 1)
+ground_bottom_color = Color(0.30, 0.44, 0.56, 1)
+ground_horizon_color = Color(0.66, 0.77, 0.90, 1)
+ground_curve = 0.02
+sun_angle_max = 40.0
+sun_curve = 0.12
+
+[sub_resource type="Sky" id="Sky_daylight"]
+resource_local_to_scene = true
+sky_material = SubResource("ProceduralSkyMaterial_daylight")
+
+[sub_resource type="Environment" id="Environment_flight"]
+resource_local_to_scene = true
+background_mode = 2
+sky = SubResource("Sky_daylight")
+ambient_light_source = 3
+ambient_light_sky_contribution = 0.55
+reflected_light_source = 2
+tonemap_mode = 2
+tonemap_exposure = 0.92
+tonemap_white = 6.0
+ssao_enabled = true
+ssao_radius = 1.6
+ssao_intensity = 1.0
+glow_enabled = true
+glow_intensity = 0.5
+glow_bloom = 0.04
+glow_hdr_threshold = 1.2
+fog_enabled = true
+fog_sun_scatter = 0.12
+adjustment_enabled = true
+adjustment_saturation = 1.10
+adjustment_contrast = 1.04
 
 [node name="Main" type="Node3D"]
 script = ExtResource("1_main")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_flight")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+shadow_enabled = true
+shadow_bias = 0.03
+shadow_normal_bias = 1.5
+directional_shadow_mode = 2
+directional_shadow_max_distance = 3000.0
+
+[node name="Terrain" parent="." instance=ExtResource("2_map")]

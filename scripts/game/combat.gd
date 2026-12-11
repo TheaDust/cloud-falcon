@@ -3,6 +3,7 @@ extends Node3D
 
 const Aircraft := preload("res://scripts/aircraft/aircraft.gd")
 const AircraftModel := preload("res://scripts/aircraft/aircraft_model.gd")
+const AircraftModelScene := preload("res://scenes/aircraft_model.tscn")
 const WeaponModel := preload("res://scripts/aircraft/weapon_model.gd")
 const EnemyPilot := preload("res://scripts/game/enemy_pilot.gd")
 const TerrainData := preload("res://scripts/terrain/terrain_data.gd")
@@ -83,7 +84,7 @@ func _ready() -> void:
 	enemy.terrain = terrain
 	add_child(enemy)
 	enemy.crashed.connect(_on_enemy_crashed)
-	_enemy_model = AircraftModel.new()
+	_enemy_model = AircraftModelScene.instantiate() as AircraftModel
 	_enemy_model.aircraft = enemy
 	_enemy_model.paint_tint = Color("#72829b")
 	_enemy_model.squadron_mark = "NR"

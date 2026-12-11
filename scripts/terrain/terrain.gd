@@ -15,6 +15,9 @@ var minimap_texture: ImageTexture
 var windsock: Node3D
 var water_wake_strength := 0.0
 var _water_material: ShaderMaterial
+var _water_flow_offset := Vector2.ZERO
+var _water_swell_offset := Vector2.ZERO
+var _shore_wave_phase := 0.0
 var _airport_windsocks: Array[Node3D] = []
 var _runway_light_mat: StandardMaterial3D
 var _tower_beacon_mat: StandardMaterial3D
@@ -27,11 +30,17 @@ var _thread: Thread
 var _chunks: Array = []
 var _vegetation: Array = []
 var _minimap_image: Image
-var _mask_image: Image
+var _terrain_map_image: Image
 var _terrain_mat: ShaderMaterial
 var _runway_mat: ShaderMaterial
+var _runway_mats: Array[ShaderMaterial] = []
 var _plant_meshes: Array[ArrayMesh]
-var _plant_mat: StandardMaterial3D
+var _tree_mat: ShaderMaterial
+var _shrub_mat: ShaderMaterial
+var _detail_noise_tex: NoiseTexture2D
+var _detail_normal_tex: NoiseTexture2D
+var _rock_normal_tex: NoiseTexture2D
+var _airport_window_mat: StandardMaterial3D
 
 
 func start_build() -> void:
@@ -106,12 +115,10 @@ func _run_build() -> void:
 
 	# 6. 水面、跑道、机场
 	_add_water()
-	_runway_mat = ShaderMaterial.new()
-	_runway_mat.shader = preload("res://shaders/runway.gdshader")
-	_runway_mat.set_shader_parameter("length_m", TerrainData.RUNWAY_LENGTH)
-	_runway_mat.set_shader_parameter("width_m", TerrainData.RUNWAY_WIDTH)
 	for airport in TerrainData.AIRPORTS:
 		_airport_windsocks.append(_add_airport(airport))
+	if not _runway_mats.is_empty():
+		_runway_mat = _runway_mats[0]
 	windsock = _airport_windsocks[0]
 	_add_lighthouse()
 
@@ -125,7 +132,7 @@ func _thread_work() -> void:
 	_chunks = data.build_all_chunks()
 	_vegetation = data.build_all_vegetation(_chunks)
 	_minimap_image = data.build_minimap_image(448)
-	_mask_image = data.build_canyon_mask_image(512)
+	_terrain_map_image = data.build_terrain_map_image(1024)
 
 
 func _make_materials() -> void:
@@ -134,39 +141,71 @@ func _make_materials() -> void:
 	detail.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	detail.frequency = 0.012
 	detail.fractal_octaves = 5
-	var noise_tex := NoiseTexture2D.new()
-	noise_tex.width = 512
-	noise_tex.height = 512
-	noise_tex.seamless = true
-	noise_tex.generate_mipmaps = true
-	noise_tex.noise = detail
+	_detail_noise_tex = NoiseTexture2D.new()
+	_detail_noise_tex.width = 512
+	_detail_noise_tex.height = 512
+	_detail_noise_tex.seamless = true
+	_detail_noise_tex.generate_mipmaps = true
+	_detail_noise_tex.noise = detail
 
 	var bump := FastNoiseLite.new()
 	bump.seed = 9
 	bump.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	bump.frequency = 0.02
 	bump.fractal_octaves = 4
-	var normal_tex := NoiseTexture2D.new()
-	normal_tex.width = 512
-	normal_tex.height = 512
-	normal_tex.seamless = true
-	normal_tex.generate_mipmaps = true
-	normal_tex.as_normal_map = true
-	normal_tex.bump_strength = 6.0
-	normal_tex.noise = bump
+	_detail_normal_tex = NoiseTexture2D.new()
+	_detail_normal_tex.width = 512
+	_detail_normal_tex.height = 512
+	_detail_normal_tex.seamless = true
+	_detail_normal_tex.generate_mipmaps = true
+	_detail_normal_tex.as_normal_map = true
+	_detail_normal_tex.bump_strength = 6.0
+	_detail_normal_tex.noise = bump
+
+	var rock_bump := FastNoiseLite.new()
+	rock_bump.seed = 31
+	rock_bump.noise_type = FastNoiseLite.TYPE_CELLULAR
+	rock_bump.cellular_return_type = FastNoiseLite.RETURN_DISTANCE2_SUB
+	rock_bump.frequency = 0.026
+	rock_bump.fractal_octaves = 3
+	_rock_normal_tex = NoiseTexture2D.new()
+	_rock_normal_tex.width = 512
+	_rock_normal_tex.height = 512
+	_rock_normal_tex.seamless = true
+	_rock_normal_tex.generate_mipmaps = true
+	_rock_normal_tex.as_normal_map = true
+	_rock_normal_tex.bump_strength = 8.5
+	_rock_normal_tex.noise = rock_bump
 
 	_terrain_mat = ShaderMaterial.new()
 	_terrain_mat.shader = preload("res://shaders/terrain.gdshader")
-	_terrain_mat.set_shader_parameter("detail_noise", noise_tex)
-	_terrain_mat.set_shader_parameter("detail_normal", normal_tex)
-	_terrain_mat.set_shader_parameter("canyon_mask", ImageTexture.create_from_image(_mask_image))
+	_terrain_mat.set_shader_parameter("detail_noise", _detail_noise_tex)
+	_terrain_mat.set_shader_parameter("detail_normal", _detail_normal_tex)
+	_terrain_mat.set_shader_parameter("rock_normal", _rock_normal_tex)
+	_terrain_mat.set_shader_parameter("terrain_map", ImageTexture.create_from_image(_terrain_map_image))
 	_terrain_mat.set_shader_parameter("world_size", TerrainData.SIZE)
 
 	_plant_meshes = [_build_tree_mesh(), _build_broadleaf_mesh(), _build_shrub_mesh()]
-	_plant_mat = StandardMaterial3D.new()
-	_plant_mat.vertex_color_use_as_albedo = true
-	_plant_mat.roughness = 0.95
-	_plant_mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	var foliage_shader := preload("res://shaders/foliage.gdshader")
+	_tree_mat = ShaderMaterial.new()
+	_tree_mat.shader = foliage_shader
+	_tree_mat.set_shader_parameter("detail_noise", _detail_noise_tex)
+	_tree_mat.set_shader_parameter("fade_start", 3500.0)
+	_tree_mat.set_shader_parameter("fade_end", 4200.0)
+
+	_shrub_mat = ShaderMaterial.new()
+	_shrub_mat.shader = foliage_shader
+	_shrub_mat.set_shader_parameter("detail_noise", _detail_noise_tex)
+	_shrub_mat.set_shader_parameter("fade_start", 1350.0)
+	_shrub_mat.set_shader_parameter("fade_end", 1800.0)
+
+	_airport_window_mat = StandardMaterial3D.new()
+	_airport_window_mat.albedo_color = Color(0.24, 0.34, 0.44)
+	_airport_window_mat.roughness = 0.15
+	_airport_window_mat.metallic = 0.3
+	_airport_window_mat.emission_enabled = true
+	_airport_window_mat.emission = Color(1.0, 0.78, 0.42)
+	_airport_window_mat.emission_energy_multiplier = 0.08
 
 
 func _add_chunk(idx: int) -> void:
@@ -208,9 +247,9 @@ func _add_plants(idx: int, kind: int, pts: PackedFloat32Array) -> void:
 	var plant_name: String = ["Conifers", "Broadleaves", "Shrubs"][kind]
 	mmi.name = "%s_%d_%d" % [plant_name, idx % TerrainData.CHUNK_COUNT, idx / TerrainData.CHUNK_COUNT]
 	mmi.multimesh = mm
-	mmi.material_override = _plant_mat
-	mmi.visibility_range_end = 1600.0 if kind == TerrainData.Plant.SHRUB else 3400.0
-	mmi.visibility_range_end_margin = 250.0
+	mmi.material_override = _shrub_mat if kind == TerrainData.Plant.SHRUB else _tree_mat
+	mmi.visibility_range_end = 1850.0 if kind == TerrainData.Plant.SHRUB else 4250.0
+	mmi.visibility_range_end_margin = 0.0
 	if kind == TerrainData.Plant.SHRUB:
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mmi)
@@ -379,36 +418,180 @@ func _add_airport(airport: Dictionary) -> Node3D:
 	site.rotation.y = -airport.angle
 	add_child(site)
 	var y := RUNWAY_SURFACE
+
+	# 跑道专用材质（支持按跑道朝向绘制 09/27 或 18/36 番号）
+	var rw_mat := ShaderMaterial.new()
+	rw_mat.shader = preload("res://shaders/runway.gdshader")
+	rw_mat.set_shader_parameter("length_m", TerrainData.RUNWAY_LENGTH)
+	rw_mat.set_shader_parameter("width_m", TerrainData.RUNWAY_WIDTH)
+	rw_mat.set_shader_parameter("detail_noise", _detail_noise_tex)
+	rw_mat.set_shader_parameter("detail_normal", _detail_normal_tex)
+	var is_ns: bool = absf(float(airport.angle)) > 0.4
+	rw_mat.set_shader_parameter("heading_a", 18 if is_ns else 9)
+	rw_mat.set_shader_parameter("heading_b", 36 if is_ns else 27)
+	_runway_mats.append(rw_mat)
+
+	# 碎石路肩（高密度细砾石质感，柔化跑道边缘）
+	var shoulder_mat := StandardMaterial3D.new()
+	shoulder_mat.albedo_color = Color(0.32, 0.31, 0.28)
+	shoulder_mat.albedo_texture = _detail_noise_tex
+	shoulder_mat.uv1_scale = Vector3(26.0, 260.0, 1.0)
+	shoulder_mat.normal_enabled = true
+	shoulder_mat.normal_texture = _detail_normal_tex
+	shoulder_mat.normal_scale = 0.45
+	shoulder_mat.roughness = 0.98
+	var shoulder_plane := PlaneMesh.new()
+	shoulder_plane.size = Vector2(TerrainData.RUNWAY_WIDTH + 18.0, TerrainData.RUNWAY_LENGTH + 44.0)
+	var shoulder := MeshInstance3D.new()
+	shoulder.name = "RunwayShoulder"
+	shoulder.mesh = shoulder_plane
+	shoulder.material_override = shoulder_mat
+	shoulder.position.y = y - 0.04
+	shoulder.rotation.y = PI * 0.5
+	shoulder.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	site.add_child(shoulder)
+
 	# 跑道面
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(TerrainData.RUNWAY_WIDTH, TerrainData.RUNWAY_LENGTH)
 	var rw := MeshInstance3D.new()
 	rw.name = "Runway"
 	rw.mesh = plane
-	rw.material_override = _runway_mat
+	rw.material_override = rw_mat
 	rw.position.y = y
 	rw.rotation.y = PI * 0.5  # PlaneMesh 的 Y 轴（UV.y）转到世界 X 方向
 	rw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	site.add_child(rw)
 	_add_runway_lights(site, y)
 
-	# 机库与塔台（装饰）
+	# 停机坪与两条联络滑行道（避开西端 PAPI，保持跑道表面无遮挡）
+	var apron_mat := StandardMaterial3D.new()
+	apron_mat.albedo_color = Color(0.24, 0.25, 0.26)
+	apron_mat.albedo_texture = _detail_noise_tex
+	apron_mat.uv1_scale = Vector3(18.0, 6.0, 1.0)
+	apron_mat.roughness = 0.90
+	var apron_plane := PlaneMesh.new()
+	apron_plane.size = Vector2(140.0, 32.0)
+	var apron := MeshInstance3D.new()
+	apron.name = "Apron"
+	apron.mesh = apron_plane
+	apron.material_override = apron_mat
+	apron.position = Vector3(-385.0, y - 0.02, -52.0)
+	apron.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	site.add_child(apron)
+
+	var taxi_line_mat := StandardMaterial3D.new()
+	taxi_line_mat.albedo_color = Color(0.84, 0.66, 0.22)
+	taxi_line_mat.roughness = 0.72
+	var apron_line := _box(site, Vector3(126.0, 0.015, 0.45), taxi_line_mat)
+	apron_line.position = Vector3(-385.0, y - 0.012, -48.0)
+	apron_line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	for tx: float in [-430.0, -330.0]:
+		var tw_mesh := PlaneMesh.new()
+		tw_mesh.size = Vector2(16.0, 16.0)
+		var tw := MeshInstance3D.new()
+		tw.mesh = tw_mesh
+		tw.material_override = apron_mat
+		tw.position = Vector3(tx, y - 0.02, -30.0)
+		tw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		site.add_child(tw)
+		var tw_line := _box(site, Vector3(0.45, 0.015, 25.0), taxi_line_mat)
+		tw_line.position = Vector3(tx, y - 0.012, -35.5)
+		tw_line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	# 机库、塔台与油罐/雷达设施（装饰）
 	var wall := StandardMaterial3D.new()
-	wall.albedo_color = Color(0.72, 0.74, 0.76)
+	wall.albedo_color = Color(0.73, 0.75, 0.77)
 	wall.roughness = 0.85
+	var trim := StandardMaterial3D.new()
+	trim.albedo_color = Color(0.24, 0.27, 0.30)
+	trim.roughness = 0.68
 	var roof := StandardMaterial3D.new()
-	roof.albedo_color = Color(0.30, 0.36, 0.42) if airport.supply else airport.color.darkened(0.48)
-	roof.roughness = 0.7
+	roof.albedo_color = Color(0.28, 0.34, 0.41) if airport.supply else (airport.color as Color).darkened(0.46)
+	roof.roughness = 0.68
+
 	for i in 3:
-		var hangar := _box(site, Vector3(34.0, 11.0, 26.0), wall)
-		hangar.position = Vector3(-430.0 + i * 44.0, 5.5, -78.0)
-		var top := _box(site, Vector3(36.0, 1.6, 28.0), roof)
-		top.position = hangar.position + Vector3(0, 6.3, 0)
-	var tower := _box(site, Vector3(7.0, 18.0, 7.0), wall)
-	tower.position = Vector3(-470.0, 9.0, -70.0)
-	var cab := _box(site, Vector3(9.5, 4.0, 9.5), roof)
-	cab.position = tower.position + Vector3(0, 11.0, 0)
-	_add_tower_beacon(site, tower.position + Vector3(0.0, 13.4, 0.0))
+		var hx := -430.0 + i * 44.0
+		var hz := -78.0
+		var plinth := _box(site, Vector3(35.2, 0.7, 27.2), trim)
+		plinth.position = Vector3(hx, 0.35, hz)
+		var hangar := _box(site, Vector3(34.0, 10.6, 26.0), wall)
+		hangar.position = Vector3(hx, 5.6, hz)
+		var eave := _box(site, Vector3(36.2, 1.0, 28.0), roof)
+		eave.position = Vector3(hx, 11.4, hz)
+		var roof_mid := _box(site, Vector3(35.0, 0.9, 21.0), roof)
+		roof_mid.position = Vector3(hx, 12.2, hz)
+		var roof_ridge := _box(site, Vector3(33.8, 0.9, 11.0), trim)
+		roof_ridge.position = Vector3(hx, 12.9, hz)
+		# 面向机坪的机库大门与夜间门口灯带
+		var door_frame := _box(site, Vector3(22.0, 8.2, 0.45), trim)
+		door_frame.position = Vector3(hx, 4.4, hz + 13.0)
+		for leaf: float in [-5.3, 5.3]:
+			var door := _box(site, Vector3(10.0, 7.6, 0.55), wall)
+			door.position = Vector3(hx + leaf, 4.2, hz + 13.05)
+		var door_light := _box(site, Vector3(18.0, 0.42, 0.28), _airport_window_mat)
+		door_light.position = Vector3(hx, 8.85, hz + 13.15)
+		door_light.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	# 控制塔台：底座 + 塔柱 + 挑台 + 透光观测窗与四角框架 + 屋顶雷达天线
+	var tower_base := _box(site, Vector3(9.4, 2.4, 9.4), trim)
+	tower_base.position = Vector3(-470.0, 1.2, -70.0)
+	var tower := _box(site, Vector3(6.8, 16.0, 6.8), wall)
+	tower.position = Vector3(-470.0, 10.0, -70.0)
+	var collar := _box(site, Vector3(10.8, 1.0, 10.8), trim)
+	collar.position = Vector3(-470.0, 18.2, -70.0)
+	var cab_glow := _box(site, Vector3(9.3, 2.3, 9.3), _airport_window_mat)
+	cab_glow.position = Vector3(-470.0, 19.85, -70.0)
+	cab_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var cab_sill := _box(site, Vector3(9.8, 0.45, 9.8), trim)
+	cab_sill.position = Vector3(-470.0, 18.9, -70.0)
+	for sx: float in [-4.65, 4.65]:
+		for sz: float in [-4.65, 4.65]:
+			var mullion := _box(site, Vector3(0.48, 2.6, 0.48), trim)
+			mullion.position = Vector3(-470.0 + sx, 19.9, -70.0 + sz)
+	var cab_roof := _box(site, Vector3(11.0, 1.3, 11.0), roof)
+	cab_roof.position = Vector3(-470.0, 21.8, -70.0)
+	var radar_mast := _box(site, Vector3(0.4, 1.8, 0.4), trim)
+	radar_mast.position = Vector3(-472.5, 23.2, -72.0)
+	var radar_bar := _box(site, Vector3(2.8, 0.45, 0.4), wall)
+	radar_bar.position = Vector3(-472.5, 24.1, -72.0)
+	_add_tower_beacon(site, Vector3(-470.0, 22.8, -70.0))
+
+	# 储油罐（双卧式白罐）
+	var tank_mesh := CylinderMesh.new()
+	tank_mesh.top_radius = 2.4
+	tank_mesh.bottom_radius = 2.4
+	tank_mesh.height = 10.0
+	tank_mesh.radial_segments = 14
+	for tz: float in [-74.5, -81.5]:
+		var cradle := _box(site, Vector3(7.6, 1.4, 2.6), trim)
+		cradle.position = Vector3(-302.0, 0.7, tz)
+		var tank := MeshInstance3D.new()
+		tank.mesh = tank_mesh
+		tank.material_override = wall
+		tank.position = Vector3(-302.0, 3.2, tz)
+		tank.rotation.z = PI * 0.5
+		site.add_child(tank)
+
+	# 气象雷达罩与机坪高杆照明灯
+	var radome_base := _box(site, Vector3(5.2, 3.6, 5.2), trim)
+	radome_base.position = Vector3(-485.0, 1.8, -74.0)
+	var radome := MeshInstance3D.new()
+	var dome_mesh := SphereMesh.new()
+	dome_mesh.radius = 2.9
+	dome_mesh.height = 5.4
+	radome.mesh = dome_mesh
+	radome.material_override = wall
+	radome.position = Vector3(-485.0, 5.2, -74.0)
+	site.add_child(radome)
+
+	for lx: float in [-442.0, -386.0, -330.0]:
+		var light_pole := _box(site, Vector3(0.32, 11.5, 0.32), trim)
+		light_pole.position = Vector3(lx, 5.75, -63.5)
+		var lamp_head := _box(site, Vector3(1.8, 0.45, 0.9), _airport_window_mat)
+		lamp_head.position = Vector3(lx, 11.6, -63.0)
+		lamp_head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	# 风向袋
 	var pole := _box(site, Vector3(0.3, 9.0, 0.3), wall)
@@ -559,6 +742,8 @@ func update_world_lighting(camera_pos: Vector3, daylight: float, delta: float) -
 		var pulse := 0.5 + 0.5 * sin(_world_light_clock * TAU / 1.2)
 		var energy := lerpf(0.6, 3.2, night) * smoothstep(0.35, 0.85, pulse)
 		_tower_beacon_mat.emission_energy_multiplier = energy
+	if _airport_window_mat != null:
+		_airport_window_mat.emission_energy_multiplier = lerpf(0.08, 2.2, night)
 	if _lighthouse_rotor != null:
 		_lighthouse_rotor.rotation.y = fmod(_lighthouse_rotor.rotation.y + 0.45 * delta, TAU)
 		var beam_vis := smoothstep(0.12, 0.65, night)
@@ -599,7 +784,83 @@ func _update_papi_lights(camera_pos: Vector3, night: float) -> void:
 func update_airport_weather(wind_at: Callable, wetness: float) -> void:
 	for sock in _airport_windsocks:
 		sock.global_basis = _windsock_basis(wind_at.call(sock.global_position, 9.0))
-	_runway_mat.set_shader_parameter("wetness", wetness)
+	for rw_mat in _runway_mats:
+		rw_mat.set_shader_parameter("wetness", wetness)
+
+
+func bind_weather(weather: Node) -> void:
+	if weather == null:
+		return
+	var cloud_tex: Texture2D = weather.get("cloud_coverage_texture")
+	if cloud_tex == null:
+		return
+	if _terrain_mat != null:
+		_terrain_mat.set_shader_parameter("cloud_coverage_tex", cloud_tex)
+	if _water_material != null:
+		_water_material.set_shader_parameter("cloud_coverage_tex", cloud_tex)
+	if _tree_mat != null:
+		_tree_mat.set_shader_parameter("cloud_coverage_tex", cloud_tex)
+	if _shrub_mat != null:
+		_shrub_mat.set_shader_parameter("cloud_coverage_tex", cloud_tex)
+	for rw_mat in _runway_mats:
+		rw_mat.set_shader_parameter("cloud_coverage_tex", cloud_tex)
+
+
+func update_weather_visuals(weather: Node, delta := 0.0) -> void:
+	if weather == null:
+		return
+	var cloud_offset: Vector2 = weather.cloud_wind_offset()
+	var cloud_cov: float = weather.cloud_cover_param()
+	var sun_d: Vector3 = weather.get("sun_direction")
+	var sun_c: Color = weather.get("sun_color")
+	var day: float = weather.get("daylight")
+	var wet: float = weather.get("runway_wetness")
+	var rain: float = weather.get("rain_intensity")
+	var wind3: Vector3 = weather.current_wind()
+	var wind2 := Vector2(wind3.x, wind3.z)
+	var wind_spd := wind2.length()
+	var gust: float = weather.gust_strength()
+
+	if _terrain_mat != null:
+		_terrain_mat.set_shader_parameter("cloud_wind_offset", cloud_offset)
+		_terrain_mat.set_shader_parameter("cloud_cover", cloud_cov)
+		_terrain_mat.set_shader_parameter("sun_dir", sun_d)
+		_terrain_mat.set_shader_parameter("wetness", wet)
+		_terrain_mat.set_shader_parameter("daylight", day)
+
+	if _water_material != null:
+		# 只推进当前帧的位移，换风时保留已走过的波纹相位。
+		var chop := clampf(wind_spd / 10.0, 0.0, 1.0)
+		var wind_dir := wind2.normalized() if wind_spd > 0.1 else Vector2(0.707, 0.707)
+		_water_flow_offset = (_water_flow_offset + (Vector2(0.010, 0.006) + wind_dir * (0.012 * chop)) * delta).posmod(1.0)
+		_water_swell_offset = (_water_swell_offset - wind_dir * (0.014 + 0.028 * chop) * delta).posmod(1.0)
+		_shore_wave_phase = fposmod(_shore_wave_phase + (1.55 + 0.7 * chop) * delta, TAU)
+		_water_material.set_shader_parameter("flow_offset", _water_flow_offset)
+		_water_material.set_shader_parameter("swell_offset", _water_swell_offset)
+		_water_material.set_shader_parameter("shore_wave_phase", _shore_wave_phase)
+		_water_material.set_shader_parameter("wind_speed", wind_spd)
+		_water_material.set_shader_parameter("rain_intensity", rain)
+		_water_material.set_shader_parameter("sun_dir", sun_d)
+		_water_material.set_shader_parameter("sun_color", sun_c)
+		_water_material.set_shader_parameter("daylight", day)
+		_water_material.set_shader_parameter("cloud_wind_offset", cloud_offset)
+		_water_material.set_shader_parameter("cloud_cover", cloud_cov)
+
+	for fm: ShaderMaterial in [_tree_mat, _shrub_mat]:
+		if fm == null:
+			continue
+		fm.set_shader_parameter("cloud_wind_offset", cloud_offset)
+		fm.set_shader_parameter("cloud_cover", cloud_cov)
+		fm.set_shader_parameter("sun_dir", sun_d)
+		fm.set_shader_parameter("wind_vec", wind2)
+		fm.set_shader_parameter("gust_strength", gust)
+		fm.set_shader_parameter("wetness", wet)
+		fm.set_shader_parameter("daylight", day)
+
+	for rw_mat in _runway_mats:
+		rw_mat.set_shader_parameter("cloud_wind_offset", cloud_offset)
+		rw_mat.set_shader_parameter("cloud_cover", cloud_cov)
+		rw_mat.set_shader_parameter("sun_dir", sun_d)
 
 
 func _windsock_basis(wind: Vector3) -> Basis:

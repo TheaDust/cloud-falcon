@@ -4,10 +4,10 @@ extends Node3D
 const Aircraft := preload("res://scripts/aircraft/aircraft.gd")
 const Instruments := preload("res://scripts/ui/cockpit_instruments.gd")
 const MeshBuilder := preload("res://scripts/util/mesh_builder.gd")
-const EYE := Vector3(0.0, 1.19, 0.18)
+const EYE := Vector3(0.0, 1.24, 0.32)
 const FACE_SIZE := Vector2(0.88, 0.4086)
 const INTERIOR_LAYER := 2
-const MIRROR_INTERVAL := 1.0 / 20.0
+const MIRROR_EYE := Vector3(0.0, 1.27, 0.18)
 const FRONT_SILL := Vector3(0.485, 0.88, -0.57)
 const REAR_SILL := Vector3(0.49, 0.79, 0.44)
 const CABIN_BACK := Vector3(0.443, 0.755, 0.93)
@@ -23,7 +23,6 @@ var _stick: Node3D
 var _throttle: MeshInstance3D
 var _mirror_view: SubViewport
 var _mirror_camera: Camera3D
-var _mirror_clock := 0.0
 var _windscreen_mat: ShaderMaterial
 var _cabin_light: OmniLight3D
 
@@ -72,7 +71,7 @@ func _ready() -> void:
 	_face.add_child(housing)
 
 	_box(_face, Vector3(0.90, 0.094, 0.15), Vector3(0.0, -0.244, -0.084), _trim)
-	_box(_face, Vector3(0.93, 0.012, 0.08), Vector3(0.0, 0.213, -0.035), _grip)
+	_box(_face, Vector3(0.96, 0.026, 0.16), Vector3(0.0, 0.220, -0.044), _grip)
 	_build_windshield_frame()
 	_build_lower_cabin()
 	_build_controls()
@@ -88,7 +87,7 @@ func _ready() -> void:
 	add_child(_cabin_light)
 
 
-func update_panel(camera: Camera3D, cursor: Vector2, interacting: bool, delta: float) -> void:
+func update_panel(camera: Camera3D, cursor: Vector2, interacting: bool) -> void:
 	if visible:
 		_stick.rotation.x = 0.19 + aircraft.cmd_elevator * 0.18
 		_stick.rotation.z = -aircraft.cmd_aileron * 0.24
@@ -106,9 +105,7 @@ func update_panel(camera: Camera3D, cursor: Vector2, interacting: bool, delta: f
 			_windscreen_mat.set_shader_parameter("daylight", daylight)
 		if _cabin_light != null:
 			_cabin_light.light_energy = (1.0 - daylight) * 0.48
-		_update_mirrors(delta)
-	else:
-		_mirror_clock = 0.0
+		_update_mirror_camera()
 
 
 func action_at(camera: Camera3D, cursor: Vector2) -> StringName:
@@ -143,14 +140,23 @@ func _build_windshield_frame() -> void:
 		var crown := Vector3(side * 0.15, 1.60, -0.46)
 		var bow := Vector3(0.0, 1.61, -0.46)
 		var sill := REAR_SILL * Vector3(side, 1.0, 1.0)
+		var rear_rail := CABIN_BACK * Vector3(side, 1.0, 1.0)
+		var aft_shoulder := Vector3(side * 0.43, 1.37, 0.86)
+		var aft_roof := Vector3(side * 0.29, 1.55, 0.81)
+		var roof_mid := Vector3(side * 0.34, 1.64, 0.17)
 		_frame_tube(sill, rail, 0.016)
-		_frame_tube(sill, CABIN_BACK * Vector3(side, 1.0, 1.0), 0.016)
+		_frame_tube(sill, rear_rail, 0.016)
+		_frame_tube(corner, roof_mid, 0.012, _grip)
+		_frame_tube(roof_mid, aft_roof, 0.012, _grip)
+		_frame_tube(aft_roof, aft_shoulder, 0.014)
+		_frame_tube(aft_shoulder, rear_rail, 0.014)
+		_frame_tube(aft_roof, Vector3(0.0, 1.58, 0.81), 0.014)
 		var arch := PackedVector3Array([rail, shoulder, bend, corner, crown, bow])
 		arch.append(Vector3(0.0, rail.y, rail.z))
 		arch.append(rail)
 		for i in range(arch.size() - 1):
 			if i < 5:
-				_frame_tube(arch[i], arch[i + 1], 0.009)
+				_frame_tube(arch[i], arch[i + 1], 0.013)
 			if i != 5:
 				var p1 := arch[i if side < 0.0 else i + 1]
 				var p2 := arch[i + 1 if side < 0.0 else i]
@@ -263,6 +269,7 @@ func _build_mirrors() -> void:
 		glass.mesh = quad
 		var mat := StandardMaterial3D.new()
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 		mat.albedo_texture = _mirror_view.get_texture()
 		# 朝后相机画面的右半边对应飞机左侧。翻转 U 使画面像镜面一样显示。
 		mat.uv1_scale = Vector3(-0.50, 1.0, 1.0)
@@ -270,19 +277,20 @@ func _build_mirrors() -> void:
 		glass.material_override = mat
 		glass.layers = INTERIOR_LAYER
 		glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		glass.position.z = 0.013
+		glass.position.z = 0.018
 		housing.add_child(glass)
+	visibility_changed.connect(_sync_mirror_visibility)
+	_sync_mirror_visibility()
 
 
-func _update_mirrors(delta: float) -> void:
-	_mirror_clock -= delta
-	if _mirror_clock > 0.0:
-		return
-	_mirror_clock = MIRROR_INTERVAL
+func _sync_mirror_visibility() -> void:
+	_mirror_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS if is_visible_in_tree() else SubViewport.UPDATE_DISABLED
+
+
+func _update_mirror_camera() -> void:
 	var xf := aircraft.get_global_transform_interpolated()
 	var facing_back := Basis(Vector3.UP, PI) * Basis(Vector3.RIGHT, -0.075)
-	_mirror_camera.global_transform = Transform3D(xf.basis.orthonormalized() * facing_back, xf * (EYE + Vector3(0, 0.08, 0)))
-	_mirror_view.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_mirror_camera.global_transform = Transform3D(xf.basis.orthonormalized() * facing_back, xf * MIRROR_EYE)
 
 
 func _build_controls() -> void:

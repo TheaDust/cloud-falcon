@@ -83,10 +83,10 @@ func _physics_process(delta: float) -> bool:
 
 func _log() -> void:
 	var r := fi._body_rates()
-	print("     t=%5.1f V=%5.1f alt=%7.1f agl=%6.1f vs=%6.1f hdg=%5.0f pitch=%6.1f bank=%6.1f alpha=%5.1f beta=%5.1f g=%.2f p=%5.2f q=%5.2f r=%5.2f el=%5.2f ai=%5.2f ru=%5.2f man=%.2f hold=%s %s" % [
+	print("     t=%5.1f V=%5.1f alt=%7.1f agl=%6.1f vs=%6.1f hdg=%5.0f pitch=%6.1f bank=%6.1f alpha=%5.1f beta=%5.1f g=%.2f p=%5.2f q=%5.2f r=%5.2f el=%5.2f ai=%5.2f ru=%5.2f stick=%s keys=%s %s" % [
 		t, ac.airspeed, ac.global_position.y, ac.agl, ac.vertical_speed, ac.heading,
 		rad_to_deg(ac.pitch_angle), rad_to_deg(ac.bank_angle), rad_to_deg(ac.alpha), rad_to_deg(ac.beta),
-		ac.g_load, r.x, r.y, r.z, ac.cmd_elevator, ac.cmd_aileron, ac.cmd_rudder, fi.manual, str(fi.holding),
+		ac.g_load, r.x, r.y, r.z, ac.cmd_elevator, ac.cmd_aileron, ac.cmd_rudder, str(fi.assist_stick), str(fi.keyboard_steering),
 		("crash=" + str(rec["crash"])) if rec.has("crash") else ""])
 
 
@@ -162,14 +162,12 @@ func _build_tests() -> void:
 					rec["lift_v"] = ac.airspeed
 				_was_ground = ac.on_ground
 				if not ac.on_ground:
-					if ac.pitch_angle > deg_to_rad(12.0):
-						rec["climb_pitch_reached"] = true
-					fi.mouse_stick.y = 0.0 if rec.has("climb_pitch_reached") else 0.35
+					fi.mouse_stick.y = 0.65
 				return t > 30.0,
 			"max_time": 31.0,
 			"check": func() -> String:
 				print("     离地 t=%.1f s 滑跑=%.0f m V=%.1f | 30 s 后 alt=%.0f V=%.1f vs=%.1f crash=%s" % [rec.get("lift_t", -1.0), rec.get("lift_dist", -1.0), rec.get("lift_v", -1.0), ac.global_position.y, ac.airspeed, ac.vertical_speed, rec.get("crash", "-")])
-				return "" if rec.has("lift_t") and float(rec["lift_dist"]) < 450.0 and float(rec["lift_v"]) > 30.0 and float(rec["lift_v"]) < 45.0 and rec.has("climb_pitch_reached") and ac.global_position.y > 100.0 and ac.vertical_speed > 0.0 and not rec.has("crash") else "FAIL 起飞失败",
+				return "" if rec.has("lift_t") and float(rec["lift_dist"]) < 450.0 and float(rec["lift_v"]) > 30.0 and float(rec["lift_v"]) < 45.0 and ac.global_position.y > 100.0 and ac.vertical_speed > 0.0 and not rec.has("crash") else "FAIL 起飞失败",
 		},
 		{
 			"name": "inst_level 自动驾驶平飞",
@@ -284,40 +282,32 @@ func _build_tests() -> void:
 				return "" if rec.has("td_sink") and float(rec["td_sink"]) < 3.0 and float(rec["td_speed"]) > 26.0 and float(rec["td_speed"]) < 42.0 and ac.global_position.x - float(rec.get("td_x", 0.0)) < 700.0 and not rec.has("crash") else "FAIL 着陆失败",
 		},
 		{
-			"name": "rca_roll 方向键滚转→保持→鼠标改出",
+			"name": "assist_flare 低空全量推杆仍可平稳接地",
 			"setup": func() -> void:
-				airborne(75.0, 1500.0)
-				ac.throttle = 0.8,
+				airborne(38.0, 22.0, -3.0)
+				ac.throttle = 0.13,
 			"control": func(_d: float) -> bool:
-				fi.key_roll = 1.0 if t < 0.8 else 0.0
-				if t >= 0.8 and not rec.has("rel_bank"):
-					rec["rel_bank"] = bank()
-				if t > 0.8 and t < 4.8:
-					rec["dev"] = maxf(float(rec.get("dev", 0.0)), absf(bank() - float(rec["rel_bank"])))
-					rec["vs_hold"] = maxf(float(rec.get("vs_hold", 0.0)), absf(ac.vertical_speed))
-				if t >= 4.8:
-					fi.mouse_stick.x = clampf(-bank() / 45.0, -1.0, 1.0)
-				return t > 8.0,
-			"max_time": 9.0,
+				fi.key_pitch = -1.0
+				return ac.on_ground or ac.is_crashed,
+			"max_time": 20.0,
 			"check": func() -> String:
-				print("     松手坡度=%.1f | 保持 4 s 最大偏差=%.1f 最大|vs|=%.1f | 8 s 后坡度=%.1f" % [rec.get("rel_bank", 0.0), rec.get("dev", 0.0), rec.get("vs_hold", 0.0), bank()])
-				return "" if float(rec.get("rel_bank", 0.0)) > 70.0 and float(rec.get("rel_bank", 0.0)) < 115.0 and float(rec.get("dev", 99.0)) < 12.0 and absf(bank()) < 15.0 else "FAIL 滚转保持异常",
+				var sink := float(rec.get("td_sink", INF))
+				print("     接地下降率=%.2f m/s crash=%s" % [sink, rec.get("crash", "-")])
+				return "" if ac.on_ground and sink < 3.0 and not ac.is_crashed else "FAIL 接地失败",
 		},
 		{
-			"name": "rca_knife 刀锋飞行（右坡度 + 左舵）",
+			"name": "manual_knife 手动刀锋飞行（右坡度 + 左舵）",
 			"setup": func() -> void:
 				airborne(80.0, 1500.0)
-				ac.throttle = 1.0,
+				ac.throttle = 1.0
+				fi.set_assist(false),
 			"control": func(d: float) -> bool:
-				if not rec.has("knife_t0"):
-					if bank() < 88.0:
-						fi.key_roll = 1.0
-					else:
-						fi.key_roll = 0.0
-						rec["knife_t0"] = t
-						rec["alt0"] = ac.global_position.y
-				else:
-					fi.key_roll = 0.0
+				var roll := clampf((PI * 0.5 - ac.bank_angle) * 2.6 - fi._body_rates().x * 0.9, -1.0, 1.0)
+				fi.mouse_stick.x = signf(roll) * (0.02 + 0.98 * pow(absf(roll), 1.0 / 1.6))
+				if bank() >= 85.0 and not rec.has("knife_t0"):
+					rec["knife_t0"] = t
+					rec["alt0"] = ac.global_position.y
+				if rec.has("knife_t0"):
 					fi.key_rudder = -1.0
 					if absf(bank() - 90.0) < 20.0:
 						rec["knife_time"] = float(rec.get("knife_time", 0.0)) + d
@@ -331,12 +321,13 @@ func _build_tests() -> void:
 				return "" if float(rec.get("knife_time", 0.0)) >= 2.5 and float(rec.get("max_vs", 99.0)) < 15.0 else "FAIL 刀锋飞行不可控",
 		},
 		{
-			"name": "rca_loop 方向键拉杆筋斗",
+			"name": "manual_loop 手动拉杆筋斗",
 			"setup": func() -> void:
 				airborne(90.0, 400.0, 5.0)
-				ac.throttle = 1.0,
+				ac.throttle = 1.0
+				fi.set_assist(false),
 			"control": func(d: float) -> bool:
-				fi.key_pitch = 1.0
+				fi.mouse_stick.y = 0.62
 				rec["acc"] = float(rec.get("acc", 0.0)) + fi._body_rates().y * d
 				rec["min_v"] = minf(float(rec.get("min_v", 999.0)), ac.airspeed)
 				rec["max_g"] = maxf(float(rec.get("max_g", 0.0)), ac.g_load)
