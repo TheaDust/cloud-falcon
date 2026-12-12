@@ -1,0 +1,534 @@
+[gd_scene format=4]
+
+[ext_resource type="Script" path="res://scripts/aircraft/rock_falcon_exterior.gd" id="3_exterior"]
+
+[ext_resource type="Script" path="res://scripts/aircraft/bomber_model.gd" id="1_1nu35"]
+[ext_resource type="Script" path="res://scripts/aircraft/bombing_station.gd" id="2_y3yn4"]
+[ext_resource type="Shader" path="res://shaders/cockpit_surface.gdshader" id="4_cabin_surface"]
+
+[sub_resource type="ShaderMaterial" id="StandardMaterial3D_jpr0e"]
+shader = ExtResource("4_cabin_surface")
+shader_parameter/base_color = Color(0.13, 0.17, 0.17, 1)
+shader_parameter/secondary_color = Color(0.19, 0.23, 0.21, 1)
+shader_parameter/roughness_val = 0.71
+shader_parameter/grain_scale = 102.0
+shader_parameter/bump_strength = 0.042
+
+[sub_resource type="BoxMesh" id="BoxMesh_6kplr"]
+size = Vector3(2.08, 0.1, 3.15)
+
+[sub_resource type="BoxMesh" id="BoxMesh_s78wb"]
+size = Vector3(2.08, 0.11, 3.15)
+
+[sub_resource type="ShaderMaterial" id="StandardMaterial3D_bbvit"]
+shader = ExtResource("4_cabin_surface")
+shader_parameter/base_color = Color(0.07, 0.09, 0.095, 1)
+shader_parameter/secondary_color = Color(0.15, 0.18, 0.18, 1)
+shader_parameter/roughness_val = 0.76
+shader_parameter/bump_strength = 0.049
+
+[sub_resource type="BoxMesh" id="BoxMesh_3wmlu"]
+size = Vector3(2.06, 1.92, 0.11)
+
+[sub_resource type="BoxMesh" id="BoxMesh_ai5q6"]
+size = Vector3(0.13, 1.94, 3.15)
+
+[sub_resource type="BoxMesh" id="BoxMesh_07ea6"]
+size = Vector3(0.028, 0.35, 2.67)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_b4aov"]
+shading_mode = 0
+albedo_color = Color(0.59, 0.43, 0.27, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_70vh4"]
+size = Vector3(0.035, 0.026, 1.9)
+
+[sub_resource type="ShaderMaterial" id="StandardMaterial3D_no4mm"]
+shader = ExtResource("4_cabin_surface")
+shader_parameter/base_color = Color(0.16, 0.20, 0.20, 1)
+shader_parameter/secondary_color = Color(0.29, 0.33, 0.31, 1)
+shader_parameter/roughness_val = 0.60
+shader_parameter/bump_strength = 0.055
+
+[sub_resource type="BoxMesh" id="BoxMesh_5kiom"]
+size = Vector3(0.075, 1.77, 0.09)
+
+[sub_resource type="BoxMesh" id="BoxMesh_hv8k7"]
+size = Vector3(0.075, 1.77, 0.09)
+
+[sub_resource type="BoxMesh" id="BoxMesh_pd6vw"]
+size = Vector3(0.075, 1.77, 0.09)
+
+[sub_resource type="BoxMesh" id="BoxMesh_ngsiw"]
+size = Vector3(0.13, 1.94, 3.15)
+
+[sub_resource type="BoxMesh" id="BoxMesh_kdp1q"]
+size = Vector3(0.028, 0.35, 2.67)
+
+[sub_resource type="BoxMesh" id="BoxMesh_gvimq"]
+size = Vector3(0.035, 0.026, 1.9)
+
+[sub_resource type="BoxMesh" id="BoxMesh_r7s0c"]
+size = Vector3(0.075, 1.77, 0.09)
+
+[sub_resource type="BoxMesh" id="BoxMesh_nkuog"]
+size = Vector3(0.075, 1.77, 0.09)
+
+[sub_resource type="BoxMesh" id="BoxMesh_nppjo"]
+size = Vector3(0.075, 1.77, 0.09)
+
+[sub_resource type="BoxMesh" id="BoxMesh_r4gse"]
+size = Vector3(1.82, 0.1, 0.71)
+
+[sub_resource type="BoxMesh" id="BoxMesh_1v1d8"]
+size = Vector3(1.44, 0.62, 0.6)
+
+[sub_resource type="ShaderMaterial" id="StandardMaterial3D_rdyvr"]
+shader = ExtResource("4_cabin_surface")
+shader_parameter/base_color = Color(0.03, 0.045, 0.049, 1)
+shader_parameter/secondary_color = Color(0.09, 0.11, 0.11, 1)
+shader_parameter/roughness_val = 0.85
+shader_parameter/grain_scale = 105.0
+shader_parameter/surface_mode = 1
+shader_parameter/bump_strength = 0.052
+
+[sub_resource type="BoxMesh" id="BoxMesh_2j71y"]
+size = Vector3(1.68, 1, 0.14)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_rkdad"]
+shading_mode = 0
+albedo_color = Color(0.4745098, 0.77254903, 0.6431373, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_05kef"]
+size = Vector3(0.083, 0.021, 0.039)
+
+[sub_resource type="BoxMesh" id="BoxMesh_pf17u"]
+size = Vector3(0.060, 0.021, 0.039)
+
+[sub_resource type="BoxMesh" id="BoxMesh_76g3l"]
+size = Vector3(0.074, 0.024, 0.053)
+
+[sub_resource type="BoxMesh" id="BoxMesh_bjt73"]
+size = Vector3(0.074, 0.024, 0.053)
+
+[sub_resource type="BoxMesh" id="BoxMesh_ew7ps"]
+size = Vector3(0.074, 0.024, 0.053)
+
+[sub_resource type="BoxMesh" id="BoxMesh_qvn4s"]
+size = Vector3(0.074, 0.024, 0.053)
+
+[sub_resource type="BoxMesh" id="BoxMesh_ke017"]
+size = Vector3(0.074, 0.024, 0.053)
+
+[sub_resource type="BoxMesh" id="BoxMesh_u4ym1"]
+size = Vector3(0.074, 0.024, 0.053)
+
+[sub_resource type="BoxMesh" id="BoxMesh_u2bx5"]
+size = Vector3(0.56, 0.14, 0.6)
+
+[sub_resource type="BoxMesh" id="BoxMesh_6faux"]
+size = Vector3(0.57, 0.59, 0.1)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_1tv03"]
+shading_mode = 0
+albedo_color = Color(0.07450981, 0.15294118, 0.14117648, 1)
+
+[sub_resource type="QuadMesh" id="QuadMesh_bj0up"]
+size = Vector2(1.56, 0.8775)
+
+[sub_resource type="StandardMaterial3D" id="SteelHardware"]
+albedo_color = Color(0.34, 0.37, 0.36, 1)
+metallic = 0.50
+roughness = 0.42
+
+[sub_resource type="BoxMesh" id="Visor"]
+size = Vector3(1.75, 0.073, 0.31)
+
+[sub_resource type="BoxMesh" id="WallAccess"]
+size = Vector3(0.036, 0.48, 0.58)
+
+[sub_resource type="BoxMesh" id="SideRail"]
+size = Vector3(0.076, 0.054, 1.22)
+
+[sub_resource type="BoxMesh" id="EquipmentShelf"]
+size = Vector3(1.63, 0.154, 0.074)
+
+[sub_resource type="BoxMesh" id="SwitchCover"]
+size = Vector3(0.45, 0.072, 0.038)
+
+[sub_resource type="BoxMesh" id="Switch"]
+size = Vector3(0.052, 0.025, 0.034)
+
+[sub_resource type="CylinderMesh" id="Fastener"]
+top_radius = 0.014
+bottom_radius = 0.014
+height = 0.014
+radial_segments = 6
+
+[sub_resource type="CylinderMesh" id="Knob"]
+top_radius = 0.039
+bottom_radius = 0.045
+height = 0.034
+radial_segments = 18
+
+[sub_resource type="Environment" id="CabinEnvironment"]
+background_mode = 1
+background_color = Color(0.024, 0.031, 0.03, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.59, 0.68, 0.68, 1)
+ambient_light_energy = 0.38
+reflected_light_source = 2
+
+[node name="RockFalcon" type="Node3D" unique_id=2138355335]
+script = ExtResource("1_1nu35")
+
+[node name="Exterior" type="Node3D" parent="."]
+script = ExtResource("3_exterior")
+
+[node name="BombingStation" type="Node3D" parent="." unique_id=2118808418]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2.5)
+visible = false
+script = ExtResource("2_y3yn4")
+
+[node name="Floor" type="MeshInstance3D" parent="BombingStation" unique_id=831740247]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.02, 0.54)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_jpr0e")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_6kplr")
+
+[node name="Ceiling" type="MeshInstance3D" parent="BombingStation" unique_id=1884286991]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.94, 0.54)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_jpr0e")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_s78wb")
+
+[node name="Bulkhead" type="MeshInstance3D" parent="BombingStation" unique_id=1185931333]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, -0.97)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_3wmlu")
+
+[node name="LeftWall" type="MeshInstance3D" parent="BombingStation" unique_id=1190190801]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0.97, 0.54)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_jpr0e")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_ai5q6")
+
+[node name="LeftPanel" type="MeshInstance3D" parent="BombingStation" unique_id=1562555126]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.925, 0.43, 0.53)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_07ea6")
+
+[node name="LeftLight" type="MeshInstance3D" parent="BombingStation" unique_id=203761407]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.9, 1.78, 0.37)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_b4aov")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_70vh4")
+
+[node name="LeftRibFront" type="MeshInstance3D" parent="BombingStation" unique_id=141352267]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.92, 0.99, -0.65)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_no4mm")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_5kiom")
+
+[node name="LeftRibMid" type="MeshInstance3D" parent="BombingStation" unique_id=1079257063]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.92, 0.99, 0.32)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_no4mm")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_hv8k7")
+
+[node name="LeftRibRear" type="MeshInstance3D" parent="BombingStation" unique_id=1306103250]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.92, 0.99, 1.34)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_no4mm")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_pd6vw")
+
+[node name="RightWall" type="MeshInstance3D" parent="BombingStation" unique_id=961163764]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0.97, 0.54)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_jpr0e")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_ngsiw")
+
+[node name="RightPanel" type="MeshInstance3D" parent="BombingStation" unique_id=1415254596]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.925, 0.43, 0.53)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_kdp1q")
+
+[node name="RightLight" type="MeshInstance3D" parent="BombingStation" unique_id=1787049075]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.9, 1.78, 0.37)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_b4aov")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_gvimq")
+
+[node name="RightRibFront" type="MeshInstance3D" parent="BombingStation" unique_id=1673661545]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.92, 0.99, -0.65)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_no4mm")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_r7s0c")
+
+[node name="RightRibMid" type="MeshInstance3D" parent="BombingStation" unique_id=449274894]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.92, 0.99, 0.32)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_no4mm")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_nkuog")
+
+[node name="RightRibRear" type="MeshInstance3D" parent="BombingStation" unique_id=300386184]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.92, 0.99, 1.34)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_no4mm")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_nppjo")
+
+[node name="ConsoleDesk" type="MeshInstance3D" parent="BombingStation" unique_id=1912447390]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.65, -0.18)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_no4mm")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_r4gse")
+
+[node name="ConsoleBase" type="MeshInstance3D" parent="BombingStation" unique_id=273865974]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.35, -0.27)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_1v1d8")
+
+[node name="ScreenBezel" type="MeshInstance3D" parent="BombingStation" unique_id=252392838]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.24, -0.52)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_rdyvr")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_2j71y")
+
+[node name="TrackLamp" type="MeshInstance3D" parent="BombingStation" unique_id=1166817588]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.65, 0.727, -0.06)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_rkdad")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_05kef")
+
+[node name="PayloadLamp" type="MeshInstance3D" parent="BombingStation" unique_id=2109686812]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.51, 0.727, -0.06)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_b4aov")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_pf17u")
+
+[node name="Button1" type="MeshInstance3D" parent="BombingStation" unique_id=5946445]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.14, 0.714, -0.1)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_76g3l")
+
+[node name="Button2" type="MeshInstance3D" parent="BombingStation" unique_id=349652207]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.24, 0.714, -0.1)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_bjt73")
+
+[node name="Button3" type="MeshInstance3D" parent="BombingStation" unique_id=512419647]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.34, 0.714, -0.1)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_ew7ps")
+
+[node name="Button4" type="MeshInstance3D" parent="BombingStation" unique_id=1960885057]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.44, 0.714, -0.1)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_qvn4s")
+
+[node name="Button5" type="MeshInstance3D" parent="BombingStation" unique_id=1936204048]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.54, 0.714, -0.1)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_ke017")
+
+[node name="Button6" type="MeshInstance3D" parent="BombingStation" unique_id=1846670612]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.64, 0.714, -0.1)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_u4ym1")
+
+[node name="SeatBase" type="MeshInstance3D" parent="BombingStation" unique_id=1403854417]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.44, 1.04)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_u2bx5")
+
+[node name="SeatBack" type="MeshInstance3D" parent="BombingStation" unique_id=1761398070]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.78, 1.33)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("BoxMesh_6faux")
+
+[node name="CabinLight" type="OmniLight3D" parent="BombingStation" unique_id=1199055363]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.68, 0.52)
+light_color = Color(0.75, 0.87, 0.82, 1)
+light_energy = 0.77
+light_cull_mask = 524288
+omni_range = 3.0
+
+[node name="Display" type="MeshInstance3D" parent="BombingStation" unique_id=444186639]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.24, -0.44)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_1tv03")
+cast_shadow = 0
+mesh = SubResource("QuadMesh_bj0up")
+
+[node name="SeatCamera" type="Camera3D" parent="BombingStation" unique_id=1418941327]
+position = Vector3(0, 1.28, 0.96)
+rotation = Vector3(-0.105, 0, 0)
+fov = 61.0
+near = 0.06
+environment = SubResource("CabinEnvironment")
+
+[node name="GlareShield" type="MeshInstance3D" parent="BombingStation"]
+position = Vector3(0, 1.76, -0.37)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_rdyvr")
+cast_shadow = 0
+mesh = SubResource("Visor")
+
+[node name="LeftAccessCover" type="MeshInstance3D" parent="BombingStation"]
+position = Vector3(-0.918, 1.29, 0.11)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("WallAccess")
+
+[node name="RightAccessCover" type="MeshInstance3D" parent="BombingStation"]
+position = Vector3(0.918, 1.29, 0.11)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("WallAccess")
+
+[node name="LeftHandRail" type="MeshInstance3D" parent="BombingStation"]
+position = Vector3(-0.89, 0.92, 0.23)
+layers = 524288
+material_override = SubResource("SteelHardware")
+cast_shadow = 0
+mesh = SubResource("SideRail")
+
+[node name="RightHandRail" type="MeshInstance3D" parent="BombingStation"]
+position = Vector3(0.89, 0.92, 0.23)
+layers = 524288
+material_override = SubResource("SteelHardware")
+cast_shadow = 0
+mesh = SubResource("SideRail")
+
+[node name="ConsolePanel" type="MeshInstance3D" parent="BombingStation"]
+position = Vector3(0, 0.72, 0.145)
+rotation = Vector3(-1.08, 0, 0)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_bbvit")
+cast_shadow = 0
+mesh = SubResource("EquipmentShelf")
+
+[node name="ControlSwitches" type="MeshInstance3D" parent="BombingStation/ConsolePanel"]
+position = Vector3(-0.43, -0.005, 0.050)
+layers = 524288
+material_override = SubResource("StandardMaterial3D_rdyvr")
+cast_shadow = 0
+mesh = SubResource("SwitchCover")
+
+[node name="LeftSwitch" type="MeshInstance3D" parent="BombingStation/ConsolePanel/ControlSwitches"]
+position = Vector3(-0.14, 0.001, 0.023)
+layers = 524288
+material_override = SubResource("SteelHardware")
+cast_shadow = 0
+mesh = SubResource("Switch")
+
+[node name="CenterSwitch" type="MeshInstance3D" parent="BombingStation/ConsolePanel/ControlSwitches"]
+position = Vector3(0, 0.001, 0.023)
+layers = 524288
+material_override = SubResource("SteelHardware")
+cast_shadow = 0
+mesh = SubResource("Switch")
+
+[node name="RightSwitch" type="MeshInstance3D" parent="BombingStation/ConsolePanel/ControlSwitches"]
+position = Vector3(0.14, 0.001, 0.023)
+layers = 524288
+material_override = SubResource("SteelHardware")
+cast_shadow = 0
+mesh = SubResource("Switch")
+
+[node name="BrightnessKnob" type="MeshInstance3D" parent="BombingStation/ConsolePanel"]
+position = Vector3(0.42, -0.005, 0.056)
+rotation = Vector3(1.5707963, 0, 0)
+layers = 524288
+material_override = SubResource("SteelHardware")
+cast_shadow = 0
+mesh = SubResource("Knob")
+
+[node name="FocusKnob" type="MeshInstance3D" parent="BombingStation/ConsolePanel"]
+position = Vector3(0.60, -0.005, 0.056)
+rotation = Vector3(1.5707963, 0, 0)
+layers = 524288
+material_override = SubResource("SteelHardware")
+cast_shadow = 0
+mesh = SubResource("Knob")
+
+[node name="BezelFastenerTopLeft" type="MeshInstance3D" parent="BombingStation"]
+position = Vector3(-0.81, 1.705, -0.442)
+rotation = Vector3(1.5707963, 0, 0)
+layers = 524288
+material_override = SubResource("SteelHardware")
+cast_shadow = 0
+mesh = SubResource("Fastener")
+
+[node name="BezelFastenerTopRight" type="MeshInstance3D" parent="BombingStation"]
+position = Vector3(0.81, 1.705, -0.442)
+rotation = Vector3(1.5707963, 0, 0)
+layers = 524288
+material_override = SubResource("SteelHardware")
+cast_shadow = 0
+mesh = SubResource("Fastener")
+
+[node name="BezelFastenerBottomLeft" type="MeshInstance3D" parent="BombingStation"]
+position = Vector3(-0.81, 0.775, -0.442)
+rotation = Vector3(1.5707963, 0, 0)
+layers = 524288
+material_override = SubResource("SteelHardware")
+cast_shadow = 0
+mesh = SubResource("Fastener")
+
+[node name="BezelFastenerBottomRight" type="MeshInstance3D" parent="BombingStation"]
+position = Vector3(0.81, 0.775, -0.442)
+rotation = Vector3(1.5707963, 0, 0)
+layers = 524288
+material_override = SubResource("SteelHardware")
+cast_shadow = 0
+mesh = SubResource("Fastener")
+
+[node name="ConsoleTaskLight" type="OmniLight3D" parent="BombingStation"]
+position = Vector3(0.24, 1.08, 0.12)
+light_color = Color(0.86, 0.73, 0.56, 1)
+light_energy = 0.25
+light_cull_mask = 524288
+omni_range = 1.27

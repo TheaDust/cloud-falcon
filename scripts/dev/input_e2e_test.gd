@@ -25,6 +25,9 @@ func _ready() -> void:
 	_ac = _game.aircraft
 	_fi = _game.flight_input
 	_cam = _game.camera_rig
+	# 固定局部天气布局，使无风起降和干湿跑道对照可重复。
+	_game.weather.local_weather._rng.seed = 20261212
+	_game.weather.local_weather.randomize_layout()
 	_run.call_deferred()
 
 
@@ -100,6 +103,14 @@ func _mouse_button(button: MouseButton, pressed: bool, pos: Vector2) -> void:
 	Input.flush_buffered_events()
 
 
+func _click_button(button: Button) -> void:
+	var center := button.get_global_rect().get_center()
+	await _mouse(center)
+	_mouse_button(MOUSE_BUTTON_LEFT, true, center)
+	_mouse_button(MOUSE_BUTTON_LEFT, false, center)
+	await _frames(2)
+
+
 func _click_cockpit_switch(index: int) -> void:
 	var cockpit: Cockpit = _game.cockpit
 	var pixel := cockpit.instruments.button_rect(index).get_center()
@@ -132,8 +143,63 @@ func _run() -> void:
 	print("   input_enabled=", _fi.input_enabled, " mouse_override=", _fi.mouse_override, " keys_override=", _fi.keys_override, " processing=", _fi.is_processing())
 	_ok(_game.state == _game.State.READY, "加载完成后停在跑道待命", "state=%s" % _game.state)
 	_ok(not _game.has_node("Course"), "自由飞行场景没有赛道节点")
+	var menu: Control = _game.hud.mode_menu
+	var setup: Control = _game.hud.battle_setup
+	await _click_button(menu.get_node("FreeFlight"))
+	_ok(setup.visible and not setup.get_node("EnemySpawn").visible, "自由模式打开起飞机场选择")
+	await _click_button(setup.get_node("Airport3"))
+	await _click_button(setup.get_node("StartBattle"))
+	_ok(_game.state == _game.State.FLYING and not menu.visible and not _game.combat.enemy.visible
+		and _game._player_airport == 3, "从选中的云崖机场开始自由飞行")
+	await _tap(KEY_B)
+	_ok(not _game.combat.enabled, "自由飞行中按 B 不切换模式")
+	await _tap(KEY_ESCAPE)
+	await _click_button(_game.hud.return_button)
+	_ok(_game.state == _game.State.READY and menu.visible and not _game.paused, "从暂停界面点击返回主菜单")
+	await _tap(KEY_B)
+	_ok(setup.visible and not _game.combat.enabled, "B 打开对战设置")
+	await _tap(KEY_ESCAPE)
+	_ok(menu.visible and not setup.visible, "Esc 返回模式菜单")
+	await _click_button(menu.get_node("Battle"))
+	var player_spawn: Button = setup.get_node("PlayerSpawn")
+	var enemy_spawn: Button = setup.get_node("EnemySpawn")
+	var all_airports_mapped := true
+	for index in TerrainData.AIRPORTS.size():
+		all_airports_mapped = all_airports_mapped and setup.has_node("Airport%d" % index)
+	_ok(setup.visible and all_airports_mapped, "对战地图标出全部机场")
+	await _click_button(player_spawn)
+	await _click_button(setup.get_node("Airport3"))
+	await _click_button(enemy_spawn)
+	await _click_button(setup.get_node("Airport6"))
+	_ok(player_spawn.text.contains("云崖") and enemy_spawn.text.contains("西隘"), "点击地图机场独立设置双方出生点")
+	await _click_button(setup.get_node("StartBattle"))
+	var enemy: Aircraft = _game.combat.enemy
+	var player_start := Vector2(TerrainData.CLIFF_RUNWAY.x, TerrainData.CLIFF_RUNWAY.y - 560.0)
+	var enemy_start := Vector2(TerrainData.WEST_RUNWAY.x, TerrainData.WEST_RUNWAY.y - 560.0)
+	_ok(_game.state == _game.State.FLYING and _game.combat.enabled and enemy.visible and _game.radio.text.contains("西隘"),
+		"开始对战后报告选中的敌方机场")
+	_ok(Vector2(_ac.position.x, _ac.position.z).distance_to(player_start) < 1.0 and Vector2(enemy.position.x, enemy.position.z).distance_to(enemy_start) < 1.0
+		and (-_ac.basis.z).dot(Vector3.BACK) > 0.99 and (-enemy.basis.z).dot(Vector3.BACK) > 0.99, "双方从各自选定的纵向跑道起步")
+	_air(Vector3(0.0, 2000.0, 0.0), Vector3.FORWARD, 70.0, 0.7)
+	enemy.reset_to(Transform3D(Basis.looking_at(Vector3.FORWARD), Vector3(1000.0, 2000.0, 0.0)), 70.0)
+	await _tap(KEY_R)
+	_ok(_game.combat.enabled and enemy.visible and Vector2(_ac.position.x, _ac.position.z).distance_to(player_start) < 1.0
+		and Vector2(enemy.position.x, enemy.position.z).distance_to(enemy_start) < 1.0, "重开保留双方出生点")
+	await _tap(KEY_ESCAPE)
+	await _tap(KEY_Q)
+	_ok(_game.state == _game.State.READY and menu.visible and not _game.combat.enabled and not _game.combat.enemy.visible,
+		"对战返回主菜单后停用对战")
+	await _tap(KEY_B)
+	await _click_button(player_spawn)
+	await _click_button(setup.get_node("Airport0"))
+	await _click_button(enemy_spawn)
+	await _click_button(setup.get_node("Airport0"))
+	await _click_button(setup.get_node("StartBattle"))
+	_ok(_game.combat.enabled and enemy.visible and absf(enemy.position.x - _ac.position.x - 140.0) < 1.0
+		and absf(enemy.position.z - _ac.position.z) < 1.0, "选择同一机场时双方沿跑道错开")
+	await _tap(KEY_ESCAPE)
+	await _tap(KEY_Q)
 	# 无风科目使用固定晴朗条件，最后再单独检查自动变化。
-	_game.weather._minutes_until_weather_change = INF
 	_game.weather.set_preset(2, true)
 	await _wait(1.0)
 	var parked_at := _ac.global_position
@@ -144,6 +210,7 @@ func _run() -> void:
 	_ok(_ac.on_ground and _ac.parking_brake and _ac.wind_velocity.length() > 3.0 and Vector2(drift.x, drift.z).length() < 0.01 and yaw_drift < 0.1,
 		"侧风下驻车维持位置和机头朝向", "水平偏移=%.3f m 航向变化=%.2f°" % [Vector2(drift.x, drift.z).length(), yaw_drift])
 	_game.weather.set_preset(0, true)
+	_game.weather._minutes_until_weather_change = INF
 
 	_stick(0.0, 0.0)
 	await _wait(0.3)
@@ -154,8 +221,10 @@ func _run() -> void:
 	# ── 开始 ──
 	_trace = true
 	await _tap(KEY_W)
+	_ok(setup.visible and _game.state == _game.State.READY, "W 从待命打开自由模式机场选择")
+	await _tap(KEY_ENTER)
 	_trace = false
-	_ok(_game.state == _game.State.FLYING, "W 从待命进入自由飞行", "state=%s" % _game.state)
+	_ok(_game.state == _game.State.FLYING, "Enter 确认起飞机场并开始飞行", "state=%s" % _game.state)
 	if _game.state != _game.State.FLYING:
 		print("DONE checks=%d failures=%d（按键事件没有送达，终止）" % [_checks, _fails])
 		get_tree().quit(1)
@@ -266,8 +335,8 @@ func _run() -> void:
 	var weather_before: int = _game.weather.preset
 	_click_cockpit_switch(3)
 	_ok(_game.weather.preset != weather_before, "座舱天气按钮调用天气系统")
-	_click_cockpit_switch(3)
-	_click_cockpit_switch(3)
+	_game.weather.set_preset(weather_before, true)
+	_game.weather._minutes_until_weather_change = INF
 	_click_cockpit_switch(4)
 	_ok(not _ac.gear_target_down, "座舱起落架开关可收起起落架")
 	await _wait(0.4)
@@ -441,8 +510,49 @@ func _run() -> void:
 	_fi.set_assist(true)
 	for airport in TerrainData.AIRPORTS.slice(2):
 		await _test_island_airport(airport)
+	await _test_emergency_landings()
 	print("DONE checks=%d failures=%d" % [_checks, _fails])
 	get_tree().quit(1 if _fails > 0 else 0)
+
+
+func _test_emergency_landings() -> void:
+	# 南岸跑道旁的平直西线公路，和机场围界外的平地。
+	var road := Vector2(-4096.0, 5020.0)
+	var field := Vector2(-3610.0, 4920.0)
+	_fi.set_assist(false)
+	await _stick(0.0, 0.0)
+	await _land_at(road, Vector3.BACK, 3.6)
+	var road_popup: bool = _game.hud._popups.any(func(popup: Dictionary) -> bool: return popup.title == "公路迫降接地")
+	await _hold(KEY_SPACE, 6.0)
+	_ok(_ac.on_ground and not _ac.is_crashed and _ac.airspeed < 1.0 and road_popup,
+		"西线公路可承受偏重接地并刹停", "speed=%.1f reason=%s" % [_ac.airspeed, _game.crash_reason])
+	if _ac.is_crashed:
+		await _tap(KEY_R)
+	await _land_at(field, Vector3.RIGHT, 0.8)
+	var field_popup: bool = _game.hud._popups.any(func(popup: Dictionary) -> bool: return popup.title == "野地迫降接地")
+	await _hold(KEY_SPACE, 6.0)
+	_ok(_ac.on_ground and not _ac.is_crashed and _ac.airspeed < 1.0 and field_popup,
+		"平坦野地轻接地可迫降并刹停", "speed=%.1f reason=%s" % [_ac.airspeed, _game.crash_reason])
+	if _ac.is_crashed:
+		await _tap(KEY_R)
+	await _land_at(field, Vector3.RIGHT, 3.6)
+	_ok(_ac.is_crashed and _game.crash_reason == "野地迫降冲击过大", "同等下沉速度在野地坠毁", _game.crash_reason)
+	await _tap(KEY_R)
+	await _land_at(road, Vector3.BACK, 6.2)
+	_ok(_ac.is_crashed and _game.crash_reason == "公路迫降冲击过大", "公路迫降超过承受范围仍会坠毁", _game.crash_reason)
+	await _tap(KEY_R)
+	await _land_at(Vector2(20000.0, 20000.0), Vector3.RIGHT, 3.6)
+	_ok(_ac.is_crashed and _game.crash_reason == "坠入水中", "放下机轮触水仍判定坠入水中", _game.crash_reason)
+
+
+func _land_at(point: Vector2, direction: Vector3, sink: float) -> void:
+	var height := maxf(_game.terrain.surface_at(point.x, point.y), 0.0) + Aircraft.REST_HEIGHT + 0.5
+	_air(Vector3(point.x, height, point.y), direction, 28.0, 0.0)
+	PhysicsServer3D.body_set_state(_ac.get_rid(), PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, direction * 28.0 + Vector3.DOWN * sink)
+	for frame in 60:
+		await _frames(1)
+		if _ac.on_ground or _ac.is_crashed:
+			break
 
 
 func _test_island_airport(airport: Dictionary) -> void:
@@ -474,8 +584,9 @@ func _test_island_airport(airport: Dictionary) -> void:
 	await _stick(0.0, 0.0)
 	await _hold(KEY_SPACE, 6.0)
 	var landing := _ac.global_position
-	_ok(_ac.on_ground and not _ac.is_crashed and _ac.airspeed < 1.0 and data.on_runway(landing.x, landing.z),
-		"%s机场可着陆并停稳" % airport.label, "pos=%s speed=%.1f" % [landing, _ac.airspeed])
+	var ground_speed := _ac.linear_velocity.length()
+	_ok(_ac.on_ground and not _ac.is_crashed and ground_speed < 1.0 and data.on_runway(landing.x, landing.z),
+		"%s机场可着陆并停稳" % airport.label, "pos=%s ground_speed=%.1f" % [landing, ground_speed])
 	await _stick(0.0, 0.3)
 	_key(KEY_W, true)
 	for i in 70:
@@ -515,10 +626,19 @@ func _test_weather(runway_start: Transform3D) -> void:
 		"雨天使跑道变湿、能见度降低，回到跑道时保留天气")
 	var wet_speed := await _speed_after_braking(runway_start)
 	_ok(wet_speed > dry_speed + 0.8, "相同初速刹车，湿跑道减速更慢", "干=%.1f 湿=%.1f m/s" % [dry_speed, wet_speed])
+	await _tap(KEY_R)
 	await _tap(KEY_G)
-	await _wait(7.2)
+	await _wait(14.0)
+	_ok(_game.weather.label() == "台风" and _game.weather.global_rain_intensity > 1.5
+		and _game.weather.current_wind().length() > 25.0 and _game.weather.airport_wetness(2) > 0.95,
+		"G 切换台风，全图强风暴雨并打湿其他机场")
+	_ok(_ac.on_ground and _ac.parking_brake and not _ac.is_crashed
+		and _ac.global_position.distance_to(runway_start.origin) < 0.5, "台风期间驻车飞机停稳")
+	await _tap(KEY_G)
+	await _wait(22.0)
 	_ok(_game.weather.label() == "晴朗" and _ac.wind_velocity.is_zero_approx() and _ac.runway_wetness > 0.0,
-		"晴朗时风消退，湿跑道逐渐变干")
+		"晴朗时风消退，湿跑道逐渐变干", "%s wind=%.2f wet=%.2f state=%d %s" % [
+			_game.weather.label(), _ac.wind_velocity.length(), _ac.runway_wetness, _game.state, _game.crash_reason])
 
 
 func _speed_after_braking(runway_start: Transform3D) -> float:
@@ -550,9 +670,14 @@ func _test_time_and_random_weather() -> void:
 	weather._minutes_until_weather_change = 0.15
 	await _wait(0.25)
 	var next_interval := weather._minutes_until_weather_change
-	_ok(weather.preset != previous_weather and next_interval > 59.0 and next_interval <= 120.0, "到期随机换天气并安排下一次变化")
+	_ok(previous_weather == Weather.Preset.CLEAR and weather.preset != Weather.Preset.CLEAR
+		and next_interval > 31.0 and next_interval <= 75.0, "晴天随机触发短暂的全图天气事件")
 	await _wait(4.0)
 	_ok(_ac.wind_velocity.length() > 2.0, "自动天气的风进入飞机气动", "风速=%.1f m/s" % _ac.wind_velocity.length())
+	weather._minutes_until_weather_change = 0.0
+	await _wait(0.10)
+	_ok(weather.preset == Weather.Preset.CLEAR and weather._minutes_until_weather_change >= 44.0,
+		"天气事件结束后回到较长的晴朗期")
 
 
 func _test_gear_and_water(runway_start: Transform3D) -> void:

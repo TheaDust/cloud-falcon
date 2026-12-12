@@ -10,6 +10,8 @@ signal crashed(reason: String)
 signal touched_down(sink_rate: float, speed: float)
 signal lifted_off
 
+enum LandingSurface { RUNWAY, ROAD, FIELD }
+
 const G := 9.81
 const RHO := 1.225
 const MASS := 900.0
@@ -67,6 +69,8 @@ const GEAR := [
 const REST_HEIGHT := 1.495
 const GEAR_TRAVEL_TIME := 1.25
 const PARKING_HOLD_SPEED := 0.2  ## 车轮近乎静止时进入静摩擦保持（m/s）
+const ROAD_IMPACT_LIMIT := 5.0  ## 机轮相对于地表的法向速度（m/s）
+const FIELD_IMPACT_LIMIT := 2.8
 
 # ── 机体外形检查点（触地即坠毁）──
 const HULL_POINTS := [
@@ -123,8 +127,9 @@ var stall_warning := false
 var stall_buffet := 0.0
 var tail_speed := 0.0
 var gear_compression: PackedFloat32Array = PackedFloat32Array([0.0, 0.0, 0.0])
+var landing_surface := LandingSurface.RUNWAY
 
-var terrain: Node3D  # 需提供 surface_at(x, z) 与 data.normal_at / data.on_runway
+var terrain: Node3D  # 需提供 surface_at(x, z) 与 data.normal_at / data.on_runway / data.on_road
 
 var _prev_vy := 0.0
 var _stopped_time := 0.0
@@ -186,9 +191,19 @@ func _physics_process(delta: float) -> void:
 	_step_engine(delta)
 	gear_extension = move_toward(gear_extension, 1.0 if gear_target_down else 0.0, delta / GEAR_TRAVEL_TIME)
 	_step_aero()
-	_step_gear(delta)
+	var was_airborne := not on_ground
+	var report_touchdown := air_time > 1.0
+	var sink := -_prev_vy
+	var impact := _step_gear(delta)
 	_update_telemetry(delta)
 	_check_crash()
+	if was_airborne and on_ground and not is_crashed:
+		if landing_surface == LandingSurface.FIELD and impact > FIELD_IMPACT_LIMIT:
+			_crash("野地迫降冲击过大")
+		elif landing_surface == LandingSurface.ROAD and impact > ROAD_IMPACT_LIMIT:
+			_crash("公路迫降冲击过大")
+		elif report_touchdown:
+			touched_down.emit(sink, linear_velocity.length())
 
 
 func _step_engine(delta: float) -> void:
@@ -271,8 +286,10 @@ func _step_aero() -> void:
 	m_yaw -= thrust * PROP_YAW_ARM * sin(alpha)  # 大迎角、高动力时螺旋桨推力不对称
 	m_yaw += q_tail * WING_AREA * WING_SPAN * (CN_R * r_rate * WING_SPAN / (2.0 * vt) + (-CN_DR) * SURF_MAX * cmd_rudder * control_health)
 
-	apply_central_force(f_aero + fwd * thrust)
-	apply_torque(b * Vector3(m_pitch, -m_yaw, -m_roll))
+	# 驻车时地面约束抵消阵风载荷，避免停稳的飞机被侧风掀翻。
+	if not (parking_brake and axis_lock_linear_x and throttle <= 0.15):
+		apply_central_force(f_aero + fwd * thrust)
+		apply_torque(b * Vector3(m_pitch, -m_yaw, -m_roll))
 	g_load = f_aero.dot(up) / (MASS * G)
 
 
@@ -293,12 +310,14 @@ func gear_label() -> String:
 	return "已收起" if gear_extension == 0.0 else "收起中"
 
 
-func _step_gear(delta: float) -> void:
+func _step_gear(delta: float) -> float:
 	var b := global_basis
 	var v := linear_velocity
 	var speed := v.length()
 	var wheel_brake := maxf(brake_input, 1.0 if parking_brake else 0.0)
 	var any_contact := false
+	var contact_surface := LandingSurface.RUNWAY
+	var impact := 0.0
 
 	for i in GEAR.size():
 		if gear_extension < 1.0:
@@ -309,16 +328,19 @@ func _step_gear(delta: float) -> void:
 		var down := -b.y
 		var comp := 0.0
 		var hit := attach
+		var ground_height := 0.0
 		if down.y < -0.25:
-			var t: float = (attach.y - terrain.surface_at(attach.x, attach.z)) / -down.y
+			ground_height = terrain.surface_at(attach.x, attach.z)
+			var t := (attach.y - ground_height) / -down.y
 			# 只有轮子够得着地面时才求精确交点。大坡度时支柱几乎横着指，
 			# 不加这个判断的话射线会斜射到几百米外的崖壁，把「距离」误当成「压缩量」。
 			if t < float(g.len) + 1.0:
 				for it in 3:
 					hit = attach + down * t
-					t = (attach.y - terrain.surface_at(hit.x, hit.z)) / -down.y
+					ground_height = terrain.surface_at(hit.x, hit.z)
+					t = (attach.y - ground_height) / -down.y
 				comp = float(g.len) - t
-		if comp <= 0.0:
+		if comp <= 0.0 or ground_height < 0.0:
 			gear_compression[i] = 0.0
 			continue
 		any_contact = true
@@ -326,9 +348,10 @@ func _step_gear(delta: float) -> void:
 		var r := attach - global_position
 		var v_point := v + angular_velocity.cross(r)
 		var ground_n: Vector3 = terrain.data.normal_at(hit.x, hit.z, 4.0)
+		var normal_speed := v_point.dot(ground_n)
 		var k: float = g.k
 		var c: float = g.c
-		var fn := clampf(k * comp - c * v_point.dot(ground_n), 0.0, k * 0.8)
+		var fn := clampf(k * comp - c * normal_speed, 0.0, k * 0.8)
 
 		var wheel_fwd := -b.z
 		if g.nose:
@@ -337,8 +360,16 @@ func _step_gear(delta: float) -> void:
 		var wheel_side := wheel_fwd.cross(ground_n)
 		var v_long := v_point.dot(wheel_fwd)
 		var v_lat := v_point.dot(wheel_side)
-		var paved: bool = terrain.data.on_runway(hit.x, hit.z)
-		# 湿跑道会降低制动和侧向抓地，滚动阻力仍按地面材质计算。
+		var runway: bool = terrain.data.on_runway(hit.x, hit.z)
+		var road: bool = not runway and terrain.data.on_road(hit.x, hit.z)
+		var paved := runway or road
+		if not on_ground:
+			impact = maxf(impact, -normal_speed)
+			if not paved:
+				contact_surface = LandingSurface.FIELD
+			elif road and contact_surface == LandingSurface.RUNWAY:
+				contact_surface = LandingSurface.ROAD
+		# 湿路面会降低制动和侧向抓地，滚动阻力仍按地面材质计算。
 		var wet := runway_wetness if paved else 0.0
 		var rolling := (0.018 if paved else 0.07) * fn
 		var brake_grip := lerpf(0.75, 0.48, wet) * fn
@@ -353,8 +384,7 @@ func _step_gear(delta: float) -> void:
 
 	# 接地 / 离地事件
 	if any_contact and not on_ground:
-		if air_time > 1.0:
-			touched_down.emit(-_prev_vy, speed)
+		landing_surface = contact_surface
 		on_ground = true
 		ground_time = 0.0
 		_took_off_reported = false
@@ -380,6 +410,7 @@ func _step_gear(delta: float) -> void:
 		parking_brake = false
 	var main_wheels_in_contact := gear_compression[0] > 0.0 and gear_compression[1] > 0.0
 	_set_ground_hold(main_wheels_in_contact and speed < PARKING_HOLD_SPEED and (parking_brake or brake_input >= 1.0))
+	return impact
 
 
 func _set_ground_hold(held: bool) -> void:
@@ -468,6 +499,7 @@ func reset_to(xf: Transform3D, initial_speed: float = 0.0) -> void:
 	gear_target_down = true
 	gear_extension = 1.0
 	on_ground = true
+	landing_surface = LandingSurface.RUNWAY
 	ground_time = 0.0
 	air_time = 0.0
 	_prev_vy = 0.0

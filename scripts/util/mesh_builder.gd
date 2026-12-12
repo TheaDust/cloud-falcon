@@ -124,7 +124,7 @@ static func strip(st: SurfaceTool, rows: Array, colors: Array, closed: bool, cap
 
 ## 翼面。stations：根 → 梢，每项 {le: 前缘点, chord: 弦长, t: 相对厚度, c: 颜色}。
 ## 弦向固定为 +Z，up 为厚度方向；flip 用于右翼这类反手系（行进方向 = +X）。
-static func wing(st: SurfaceTool, stations: Array, up: Vector3, flip: bool, k: int = 12) -> void:
+static func wing(st: SurfaceTool, stations: Array, up: Vector3, flip: bool, k: int = 12) -> Array:
 	var lower_rows := []
 	var upper_rows := []
 	var colors := []
@@ -153,3 +153,4 @@ static func wing(st: SurfaceTool, stations: Array, up: Vector3, flip: bool, k: i
 	for i in range(1, up_last.size() - 1):
 		loop.append(up_last[i])
 	cap(st, loop, colors[last], flip)
+	return upper_rows

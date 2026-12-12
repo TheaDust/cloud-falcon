@@ -40,9 +40,9 @@ vec3 rain_layer(vec2 uv, vec2 cells, float airflow, float density) {
 
 void fragment() {
 	float facing = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-	float fresnel = pow(1.0 - facing, 2.8);
-	vec3 base_col = mix(vec3(0.45, 0.62, 0.72), vec3(0.75, 0.86, 0.94), fresnel);
-	float base_alpha = COLOR.a;
+	float fresnel = pow(1.0 - facing, 3.2);
+	vec3 base_col = mix(vec3(0.34, 0.50, 0.60), vec3(0.76, 0.86, 0.94), fresnel);
+	float base_alpha = max(COLOR.a * 0.92, 0.014) + fresnel * 0.045 * (0.35 + 0.65 * daylight);
 
 	float rain = clamp(rain_strength, 0.0, 1.0);
 	vec3 drops = vec3(0.0);
@@ -55,8 +55,8 @@ void fragment() {
 
 	vec3 drop_col = mix(vec3(0.25, 0.36, 0.46), vec3(0.82, 0.90, 0.96), daylight);
 	ALBEDO = mix(base_col * (1.0 - 0.78 * drops.z), drop_col, drops.y);
-	ALPHA = base_alpha + rain * dot(drops, vec3(0.15, 0.19, 0.12));
-	ROUGHNESS = mix(0.12, 0.04, drops.x * rain);
-	SPECULAR = mix(0.21, 0.48, drops.x * rain);
+	ALPHA = clamp(base_alpha + rain * dot(drops, vec3(0.15, 0.19, 0.12)), 0.0, 0.92);
+	ROUGHNESS = mix(0.07, 0.03, drops.x * rain);
+	SPECULAR = mix(0.32, 0.55, drops.x * rain);
 	EMISSION = drop_col * drops.y * rain * mix(0.045, 0.11, daylight);
 }

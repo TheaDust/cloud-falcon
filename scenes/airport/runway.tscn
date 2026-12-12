@@ -1,0 +1,35 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/terrain/runway.gd" id="1_runway"]
+[ext_resource type="Shader" path="res://shaders/runway.gdshader" id="2_surface"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_surface"]
+resource_local_to_scene = true
+shader = ExtResource("2_surface")
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_surface"]
+resource_local_to_scene = true
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_shoulder"]
+resource_local_to_scene = true
+albedo_color = Color(0.32, 0.31, 0.28, 1)
+roughness = 0.98
+normal_enabled = true
+normal_scale = 0.45
+uv1_scale = Vector3(26, 260, 1)
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_shoulder"]
+resource_local_to_scene = true
+
+[node name="Runway" type="MeshInstance3D"]
+rotation = Vector3(0, 1.570796327, 0)
+cast_shadow = 0
+material_override = SubResource("ShaderMaterial_surface")
+mesh = SubResource("PlaneMesh_surface")
+script = ExtResource("1_runway")
+
+[node name="RunwayShoulder" type="MeshInstance3D" parent="."]
+position = Vector3(0, -0.04, 0)
+cast_shadow = 0
+material_override = SubResource("StandardMaterial3D_shoulder")
+mesh = SubResource("PlaneMesh_shoulder")

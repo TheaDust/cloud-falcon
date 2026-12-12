@@ -1,0 +1,109 @@
+[gd_scene load_steps=16 format=3]
+
+[ext_resource type="Material" path="res://scenes/airport/trim.tres" id="1_trim"]
+[ext_resource type="Material" path="res://scenes/airport/wall.tres" id="2_wall"]
+[ext_resource type="Material" path="res://scenes/airport/roof.tres" id="3_roof"]
+[ext_resource type="Material" path="res://scenes/airport/window.tres" id="4_window"]
+[ext_resource type="Material" path="res://scenes/airport/beacon.tres" id="5_beacon"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_Base"]
+size = Vector3(9.4, 2.4, 9.4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_Shaft"]
+size = Vector3(6.8, 16, 6.8)
+
+[sub_resource type="BoxMesh" id="BoxMesh_Platform"]
+size = Vector3(10.8, 1, 10.8)
+
+[sub_resource type="BoxMesh" id="BoxMesh_CabWindows"]
+size = Vector3(9.3, 2.3, 9.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_CabSill"]
+size = Vector3(9.8, 0.45, 9.8)
+
+[sub_resource type="BoxMesh" id="BoxMesh_Mullion"]
+size = Vector3(0.48, 2.6, 0.48)
+
+[sub_resource type="BoxMesh" id="BoxMesh_CabRoof"]
+size = Vector3(11, 1.3, 11)
+
+[sub_resource type="BoxMesh" id="BoxMesh_RadarMast"]
+size = Vector3(0.4, 1.8, 0.4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_RadarBar"]
+size = Vector3(2.8, 0.45, 0.4)
+
+[sub_resource type="SphereMesh" id="SphereMesh_TowerBeacon"]
+radius = 0.42
+height = 0.84
+radial_segments = 8
+rings = 4
+
+[node name="ControlTower" type="Node3D"]
+
+[node name="Base" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.2, 0)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_Base")
+
+[node name="Shaft" type="MeshInstance3D" parent="."]
+position = Vector3(0, 10, 0)
+material_override = ExtResource("2_wall")
+mesh = SubResource("BoxMesh_Shaft")
+
+[node name="Platform" type="MeshInstance3D" parent="."]
+position = Vector3(0, 18.2, 0)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_Platform")
+
+[node name="CabWindows" type="MeshInstance3D" parent="."]
+position = Vector3(0, 19.85, 0)
+cast_shadow = 0
+material_override = ExtResource("4_window")
+mesh = SubResource("BoxMesh_CabWindows")
+
+[node name="CabSill" type="MeshInstance3D" parent="."]
+position = Vector3(0, 18.9, 0)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_CabSill")
+
+[node name="NorthwestMullion" type="MeshInstance3D" parent="."]
+position = Vector3(-4.65, 19.9, -4.65)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_Mullion")
+
+[node name="SouthwestMullion" type="MeshInstance3D" parent="."]
+position = Vector3(-4.65, 19.9, 4.65)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_Mullion")
+
+[node name="NortheastMullion" type="MeshInstance3D" parent="."]
+position = Vector3(4.65, 19.9, -4.65)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_Mullion")
+
+[node name="SoutheastMullion" type="MeshInstance3D" parent="."]
+position = Vector3(4.65, 19.9, 4.65)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_Mullion")
+
+[node name="CabRoof" type="MeshInstance3D" parent="."]
+position = Vector3(0, 21.8, 0)
+material_override = ExtResource("3_roof")
+mesh = SubResource("BoxMesh_CabRoof")
+
+[node name="RadarMast" type="MeshInstance3D" parent="."]
+position = Vector3(-2.5, 23.2, -2)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_RadarMast")
+
+[node name="RadarBar" type="MeshInstance3D" parent="."]
+position = Vector3(-2.5, 24.1, -2)
+material_override = ExtResource("2_wall")
+mesh = SubResource("BoxMesh_RadarBar")
+
+[node name="TowerBeacon" type="MeshInstance3D" parent="."]
+position = Vector3(0, 22.8, 0)
+cast_shadow = 0
+material_override = ExtResource("5_beacon")
+mesh = SubResource("SphereMesh_TowerBeacon")

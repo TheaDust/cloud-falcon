@@ -1,38 +1,43 @@
 extends Node3D
-## 游戏时钟驱动昼夜与随机天气。风是空气在世界坐标中的速度，单位为 m/s。
+## 全图天气随飞行时间变化，局部天气按世界坐标采样。风速单位为 m/s。
 
 const TerrainData := preload("res://scripts/terrain/terrain_data.gd")
+const LocalWeather := preload("res://scripts/game/local_weather.gd")
 
 const MINUTES_PER_DAY := 1440.0
 const MINUTES_PER_SECOND := 1.0
 const TIME_STEP_MINUTES := 30.0
-const WEATHER_INTERVAL_MINUTES := Vector2(60.0, 120.0)
 const CLOUD_BOTTOM := 1020.0
 const CLOUD_TOP := 1760.0
 const CLOUD_TILE_SIZE := 16000.0
 const CLOUD_BOX_SIZE := Vector3(24000.0, 14000.0, 24000.0)
+enum Preset { CLEAR, GUSTS, RAIN, TYPHOON }
+
 const PRESETS := [
 	{"name": "晴朗", "wind": Vector3.ZERO, "gust": 0.0, "cover": 0.0, "rain": 0.0},
 	{"name": "阵风", "wind": Vector3(-4.0, 0.0, 5.0), "gust": 1.3, "cover": 0.35, "rain": 0.0},
 	{"name": "雨天", "wind": Vector3(3.0, 0.0, 9.0), "gust": 2.6, "cover": 1.0, "rain": 1.0},
+	{"name": "台风", "wind": Vector3(19.0, 0.0, 23.0), "gust": 8.0, "cover": 1.0, "rain": 1.8},
 ]
 
 var environment: Environment
 var sun: DirectionalLight3D
 var preset := 0
 var time_minutes := 9.0 * 60.0
-var runway_wetness := 0.0
+var surface_wetness := 0.0
 var daylight := 1.0
+var global_rain_intensity := 0.0
 var rain_intensity := 0.0
 var cloud_immersion := 0.0
 
+var local_weather := LocalWeather.new()
 var _rng := RandomNumberGenerator.new()
+var _airport_wetness := PackedFloat32Array()
 var _minutes_until_weather_change := 0.0
 var _time := 0.0
 var _wind := Vector3.ZERO
 var _gust := 0.0
 var _cover := 0.0
-var _rain := 0.0
 var _sky: ProceduralSkyMaterial
 var _clear_sky_top: Color
 var _clear_horizon: Color
@@ -76,8 +81,12 @@ func _ready() -> void:
 	_rain_particles.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(_rain_particles)
 	_build_clouds()
+	local_weather.name = "LocalWeather"
+	add_child(local_weather)
+	local_weather.build(_cloud_material.get_shader_parameter("detail_tex"))
+	_airport_wetness.resize(TerrainData.AIRPORTS.size())
 	_rng.randomize()
-	set_preset(_rng.randi_range(0, PRESETS.size() - 1), true)
+	set_preset(Preset.CLEAR, true)
 
 
 func cycle() -> void:
@@ -86,16 +95,32 @@ func cycle() -> void:
 
 func set_preset(next_preset: int, immediate := false) -> void:
 	preset = next_preset
-	_minutes_until_weather_change = _rng.randf_range(WEATHER_INTERVAL_MINUTES.x, WEATHER_INTERVAL_MINUTES.y)
+	# 晴天经过一段最短时长后，按恒定概率触发天气事件。
+	_minutes_until_weather_change = (
+		45.0 - 220.0 * log(_rng.randf_range(0.0001, 1.0)) if preset == Preset.CLEAR
+		else _rng.randf_range(32.0, 75.0)
+	)
 	if immediate:
 		var target: Dictionary = PRESETS[preset]
 		_wind = target.wind
 		_gust = target.gust
 		_cover = target.cover
-		_rain = target.rain
-		rain_intensity = _rain
-		runway_wetness = _rain
+		global_rain_intensity = target.rain
+		var camera := get_viewport().get_camera_3d()
+		rain_intensity = rain_at(camera.global_position) if camera else global_rain_intensity
+		surface_wetness = minf(global_rain_intensity, 1.0)
+		for i in _airport_wetness.size():
+			_airport_wetness[i] = _airport_rain(i)
 		_update_lighting()
+
+
+func _next_global_weather() -> int:
+	if preset != Preset.CLEAR:
+		return Preset.CLEAR
+	var roll := _rng.randf()
+	if roll < 0.60:
+		return Preset.GUSTS
+	return Preset.RAIN if roll < 0.90 else Preset.TYPHOON
 
 
 func label() -> String:
@@ -119,26 +144,57 @@ func advance(delta: float) -> void:
 	time_minutes = fposmod(time_minutes + elapsed_minutes, MINUTES_PER_DAY)
 	_minutes_until_weather_change -= elapsed_minutes
 	if _minutes_until_weather_change <= 0.0:
-		# 随机选择当前档位以外的一档，避免到了切换时间却没有变化。
-		var offset := _rng.randi_range(1, PRESETS.size() - 1)
-		set_preset((preset + offset) % PRESETS.size())
+		set_preset(_next_global_weather())
 
 	_time += delta
+	local_weather.advance(delta)
 	var target: Dictionary = PRESETS[preset]
 	_wind = _wind.move_toward(target.wind, 2.0 * delta)
 	_gust = move_toward(_gust, target.gust, 0.38 * delta)
-	_rain = move_toward(_rain, target.rain, 0.14 * delta)
-	rain_intensity = _rain
-	var wetting_rate := 0.16 if _rain > runway_wetness else 0.035
-	runway_wetness = move_toward(runway_wetness, _rain, wetting_rate * delta)
+	var previous_rain := global_rain_intensity
+	global_rain_intensity = move_toward(global_rain_intensity, target.rain, 0.14 * delta)
+	surface_wetness = _step_wetness(surface_wetness, minf(global_rain_intensity, 1.0), delta)
+	for i in _airport_wetness.size():
+		_airport_wetness[i] = _step_wetness(_airport_wetness[i], _airport_rain(i), delta)
 
 	var previous_cover := _cover
 	_cover = move_toward(_cover, target.cover, 0.14 * delta)
 	_cloud_wind_offset += (Vector2(_wind.x, _wind.z) * 1.4 + Vector2(6.0, -3.5)) * delta
 	if _cloud_material != null:
 		_cloud_material.set_shader_parameter("wind_offset", _cloud_wind_offset)
-	if _cover != previous_cover or int(time_minutes) != previous_minute:
+	if _cover != previous_cover or global_rain_intensity != previous_rain or int(time_minutes) != previous_minute:
 		_update_lighting()
+
+
+func _step_wetness(wetness: float, rain: float, delta: float) -> float:
+	var rate := 0.16 if rain > wetness else 0.035
+	return move_toward(wetness, rain, rate * delta)
+
+
+func _airport_rain(index: int) -> float:
+	var airport: Dictionary = TerrainData.AIRPORTS[index]
+	return minf(rain_at(Vector3(airport.center.x, airport.elevation, airport.center.y)), 1.0)
+
+
+func airport_wetness(index: int) -> float:
+	return _airport_wetness[index]
+
+
+func runway_wetness_at(position: Vector3) -> float:
+	var nearest := 0
+	var distance := INF
+	var xz := Vector2(position.x, position.z)
+	for i in TerrainData.AIRPORTS.size():
+		var current := xz.distance_squared_to(TerrainData.AIRPORTS[i].center)
+		if current < distance:
+			nearest = i
+			distance = current
+	return airport_wetness(nearest)
+
+
+func rain_at(position: Vector3) -> float:
+	var global_rain := global_rain_intensity * (1.0 - smoothstep(CLOUD_BOTTOM, CLOUD_TOP, position.y))
+	return maxf(global_rain, local_weather.rain_at(position))
 
 
 func _update_lighting() -> void:
@@ -169,11 +225,13 @@ func _update_lighting() -> void:
 
 	var day_fog := Color(0.66, 0.77, 0.90).lerp(Color(0.43, 0.49, 0.56), _cover)
 	environment.fog_light_color = Color(0.07, 0.10, 0.17).lerp(day_fog, daylight)
-	environment.fog_density = lerpf(0.00007, 0.0011, _cover)
+	environment.fog_density = lerpf(0.00007, 0.0011, _cover) + 0.0014 * maxf(global_rain_intensity - 1.0, 0.0)
 	environment.fog_aerial_perspective = lerpf(1.0, 0.2, _cover)
 	environment.fog_sky_affect = 0.9 * _cover
 	environment.ambient_light_color = Color(0.36, 0.45, 0.61).lerp(Color(0.80, 0.82, 0.86), daylight)
 	environment.ambient_light_energy = lerpf(0.26, lerpf(0.55, 0.42, _cover), daylight)
+	var haze := environment.fog_light_color.lerp(horizon, twilight * 0.80)
+	local_weather.update_light(daylight, haze, environment.fog_density, sun_color, to_sun)
 	if _cloud_material != null:
 		_cloud_material.set_shader_parameter("sun_dir", to_sun)
 		_cloud_material.set_shader_parameter("sun_color", sun.light_color)
@@ -188,15 +246,16 @@ func _update_lighting() -> void:
 
 func wind_at(position: Vector3, agl: float) -> Vector3:
 	var strength := lerpf(0.68, 1.0, smoothstep(0.0, 220.0, agl))
-	var base := Vector3.ZERO
-	if _gust == 0.0:
-		base = _wind * strength
-	else:
+	var storm := local_weather.storm_at(position)
+	var local_rain := local_weather.rain_at(position)
+	var gust_strength_here := maxf(_gust, 1.5 * local_rain + 4.2 * storm)
+	var base := (_wind + Vector3(-2.0, 0.0, 3.0) * local_rain + Vector3(-5.0, 0.0, 2.0) * storm) * strength
+	if gust_strength_here > 0.0:
 		# 不同位置的阵风有相位差，贴地时逐渐压低垂直分量。
 		var phase := _time * 1.15 + position.x / 170.0 + position.z / 230.0
 		var vertical := sin(phase * 1.37) * 0.55 * smoothstep(0.0, 85.0, agl)
 		var gust := Vector3(sin(phase) * 0.65, vertical, sin(phase * 0.73 + 1.8))
-		base = (_wind + gust * _gust) * strength
+		base += gust * gust_strength_here * strength
 
 	# 峡谷内部上升气流与山脊乱流：仅在峡谷低空生效，不影响跑道及高空平飞基准。
 	if agl > 15.0 and position.y < 780.0 and absf(position.z) < 6200.0:
@@ -366,7 +425,7 @@ func update_camera_effects(camera: Camera3D, delta: float) -> void:
 	if _clouds != null:
 		_clouds.global_position = Vector3(cam_pos.x, (CLOUD_BOTTOM + CLOUD_TOP) * 0.5, cam_pos.z)
 
-	var target := 0.0
+	var target := 0.72 * local_weather.cloud_at(cam_pos)
 	if cam_pos.y > CLOUD_BOTTOM and cam_pos.y < CLOUD_TOP:
 		var h := (cam_pos.y - CLOUD_BOTTOM) / (CLOUD_TOP - CLOUD_BOTTOM)
 		var cover_param := lerpf(0.24, 0.90, _cover)
@@ -376,12 +435,13 @@ func update_camera_effects(camera: Camera3D, delta: float) -> void:
 		if local_cov > 0.01:
 			var top_h := lerpf(0.55, 0.98, clampf(local_cov * 0.65 + cov.y * 0.45, 0.0, 1.0))
 			var height_grad := smoothstep(0.0, 0.16, h) * (1.0 - smoothstep(top_h * 0.48, top_h, h))
-			target = clampf(local_cov * height_grad * lerpf(0.75, 1.0, _cover), 0.0, 1.0)
+			target = maxf(target, local_cov * height_grad * lerpf(0.75, 1.0, _cover))
 	cloud_immersion = move_toward(cloud_immersion, target, delta * (2.6 if target > cloud_immersion else 1.9))
 
 
 func draw_rain(camera: Camera3D, velocity: Vector3, wind: Vector3) -> void:
-	_rain_particles.emitting = _rain > 0.01
+	rain_intensity = rain_at(camera.global_position)
+	_rain_particles.emitting = rain_intensity > 0.01
 	if not _rain_particles.emitting:
 		return
 	_rain_particles.global_position = camera.global_position + velocity * 0.16 + Vector3.UP * 5.0
@@ -392,4 +452,4 @@ func draw_rain(camera: Camera3D, velocity: Vector3, wind: Vector3) -> void:
 	_rain_particles.initial_velocity_max = fall_speed * 1.15
 	_rain_material.set_shader_parameter("fall_speed", fall_speed)
 	_rain_material.set_shader_parameter("camera_velocity", velocity)
-	_rain_material.set_shader_parameter("rain_opacity", _rain * lerpf(0.14, 0.30, daylight))
+	_rain_material.set_shader_parameter("rain_opacity", rain_intensity * lerpf(0.14, 0.30, daylight))

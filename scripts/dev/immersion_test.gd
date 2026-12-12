@@ -70,6 +70,8 @@ func _run() -> void:
 	var fi: Node = game.flight_input
 	fi.mouse_override = true
 	fi.keys_override = true
+	weather.local_weather._rng.seed = 20261212
+	weather.local_weather.randomize_layout()
 	weather.set_preset(0, true)
 	weather._minutes_until_weather_change = INF
 
@@ -81,6 +83,12 @@ func _run() -> void:
 	await _frames(2)
 	_ok(game.radio.is_active() and game.radio.sender == "南岸塔台", "进入飞行后触发塔台起飞无线电字幕", game.radio.text)
 	_ok(game.hud._popups.size() == popups_before, "无线电播报不污染特技/系统弹窗")
+	game._return_to_menu()
+	_tap(KEY_B)
+	await _frames(2)
+	_tap(KEY_ENTER)
+	await _frames(2)
+	_ok(game.combat.enabled and game.radio.sender == "空情中心", "从主菜单进入对战触发空情无线电警报")
 
 	# 2. 高 G 过载黑视、翼尖涡流、以及重开清零
 	_air(Vector3(0.0, 2200.0, 0.0), Vector3.FORWARD, 86.0, 1.0)
@@ -101,9 +109,6 @@ func _run() -> void:
 	await _frames(2)
 	_ok(model._damage_smoke.emitting and model._damage_fire.emitting, "重度受损时叠加战损火光", "integrity=%.2f" % ac.integrity)
 
-	_tap(KEY_B)
-	await _frames(2)
-	_ok(game.combat.enabled and game.radio.sender == "空情中心", "开启对战触发空情无线电警报")
 	var enemy: Aircraft = game.combat.enemy
 	_air(Vector3(-3200.0, 1500.0, -2600.0), Vector3.RIGHT, 70.0, 0.8)
 	enemy.reset_to(Transform3D(Basis.looking_at(Vector3.RIGHT), Vector3(-2700.0, 1500.0, -2600.0)), 60.0)

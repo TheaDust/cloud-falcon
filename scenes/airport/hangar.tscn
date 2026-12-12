@@ -1,0 +1,78 @@
+[gd_scene load_steps=13 format=3]
+
+[ext_resource type="Material" path="res://scenes/airport/trim.tres" id="1_trim"]
+[ext_resource type="Material" path="res://scenes/airport/wall.tres" id="2_wall"]
+[ext_resource type="Material" path="res://scenes/airport/roof.tres" id="3_roof"]
+[ext_resource type="Material" path="res://scenes/airport/window.tres" id="4_window"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_Plinth"]
+size = Vector3(35.2, 0.7, 27.2)
+
+[sub_resource type="BoxMesh" id="BoxMesh_Walls"]
+size = Vector3(34, 10.6, 26)
+
+[sub_resource type="BoxMesh" id="BoxMesh_Eaves"]
+size = Vector3(36.2, 1, 28)
+
+[sub_resource type="BoxMesh" id="BoxMesh_UpperRoof"]
+size = Vector3(35, 0.9, 21)
+
+[sub_resource type="BoxMesh" id="BoxMesh_Ridge"]
+size = Vector3(33.8, 0.9, 11)
+
+[sub_resource type="BoxMesh" id="BoxMesh_DoorFrame"]
+size = Vector3(22, 8.2, 0.45)
+
+[sub_resource type="BoxMesh" id="BoxMesh_Door"]
+size = Vector3(10, 7.6, 0.55)
+
+[sub_resource type="BoxMesh" id="BoxMesh_DoorLight"]
+size = Vector3(18, 0.42, 0.28)
+
+[node name="Hangar" type="Node3D"]
+
+[node name="Plinth" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.35, 0)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_Plinth")
+
+[node name="Walls" type="MeshInstance3D" parent="."]
+position = Vector3(0, 5.6, 0)
+material_override = ExtResource("2_wall")
+mesh = SubResource("BoxMesh_Walls")
+
+[node name="Eaves" type="MeshInstance3D" parent="."]
+position = Vector3(0, 11.4, 0)
+material_override = ExtResource("3_roof")
+mesh = SubResource("BoxMesh_Eaves")
+
+[node name="UpperRoof" type="MeshInstance3D" parent="."]
+position = Vector3(0, 12.2, 0)
+material_override = ExtResource("3_roof")
+mesh = SubResource("BoxMesh_UpperRoof")
+
+[node name="Ridge" type="MeshInstance3D" parent="."]
+position = Vector3(0, 12.9, 0)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_Ridge")
+
+[node name="DoorFrame" type="MeshInstance3D" parent="."]
+position = Vector3(0, 4.4, 13)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_DoorFrame")
+
+[node name="LeftDoor" type="MeshInstance3D" parent="."]
+position = Vector3(-5.3, 4.2, 13.05)
+material_override = ExtResource("2_wall")
+mesh = SubResource("BoxMesh_Door")
+
+[node name="RightDoor" type="MeshInstance3D" parent="."]
+position = Vector3(5.3, 4.2, 13.05)
+material_override = ExtResource("2_wall")
+mesh = SubResource("BoxMesh_Door")
+
+[node name="DoorLight" type="MeshInstance3D" parent="."]
+position = Vector3(0, 8.85, 13.15)
+cast_shadow = 0
+material_override = ExtResource("4_window")
+mesh = SubResource("BoxMesh_DoorLight")

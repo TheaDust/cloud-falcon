@@ -99,8 +99,9 @@ void fragment() {
 	}
 
 	float bay = smoothstep(7950.0, 9550.0, w_pos.x);
-	float shelf = bay * (1.0 - smoothstep(7.5, 24.0, depth));
-	float headland = smoothstep(7800.0, 10400.0, -w_pos.x);
+	float south_bay = smoothstep(18000.0, 26000.0, w_pos.z) * 0.85;
+	float shelf = max(bay, south_bay) * (1.0 - smoothstep(7.5, 24.0, depth));
+	float headland = smoothstep(7800.0, 10400.0, -w_pos.x) * (1.0 - smoothstep(18000.0, 26000.0, w_pos.z));
 	vec2 wake_normal = vec2(0.0);
 	float foam = 0.0;
 	float disturbance_tint = 0.0;

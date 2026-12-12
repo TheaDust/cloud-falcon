@@ -8,6 +8,8 @@ uniform sampler2D terrain_map : filter_linear, repeat_disable;
 uniform sampler2D cloud_coverage_tex : repeat_enable, filter_linear, hint_default_black;
 uniform float world_size = 32768.0;
 uniform float snow_line = 1010.0;
+uniform vec2 atoll_center;
+uniform vec2 volcano_center;
 uniform vec2 cloud_wind_offset = vec2(0.0);
 uniform float cloud_cover = 0.0;
 uniform vec3 sun_dir = vec3(0.4, 0.8, 0.3);
@@ -92,6 +94,11 @@ void fragment() {
 	vec3 snow = vec3(0.91, 0.93, 0.97);
 	float limestone = smoothstep(7950.0, 9550.0, w_pos.x);
 	float basalt = smoothstep(7800.0, 10400.0, -w_pos.x);
+	float warm_south = smoothstep(18000.0, 26000.0, w_pos.z);
+	float volcano = smoothstep(3000.0, 2300.0, distance(w_pos.xz, volcano_center));
+	float atoll = smoothstep(2550.0, 1800.0, distance(w_pos.xz, atoll_center));
+	limestone *= 1.0 - volcano;
+	basalt *= 1.0 - warm_south;
 	rock = mix(rock, mix(vec3(0.31, 0.28, 0.22), vec3(0.60, 0.54, 0.42), dr), limestone);
 
 	// 峡谷砂岩层理与山体岩脉层次（三平面噪声扰动 + 竖向风化渍痕）
@@ -105,6 +112,8 @@ void fragment() {
 	canyon_rock *= 1.0 - seam * (0.12 + 0.18 * r_macro);
 	canyon_rock *= 1.0 - 0.16 * smoothstep(0.55, 0.85, streak) * cm;
 	rock = mix(rock, mix(vec3(0.095, 0.118, 0.132), vec3(0.30, 0.34, 0.36), shelf * 0.46 + dr * 0.54), basalt);
+	vec3 cinder = mix(vec3(0.075, 0.064, 0.059), vec3(0.30, 0.18, 0.13), dr);
+	rock = mix(rock, cinder, volcano);
 
 	// 山脊露岩、沟谷碎石暗沉
 	float slope_mod = slope + (r_mid - 0.5) * 0.17 + (r_fine - 0.5) * 0.085 + ridge * 0.11 - gully * 0.06;
@@ -126,7 +135,9 @@ void fragment() {
 
 	// 林地底色：与实际树木密度遮罩对齐
 	float forest_t = smoothstep(0.26, 0.56, fmask + (d2 - 0.5) * 0.14 + 0.10 * north_aspect);
-	forest_t *= (1.0 - smoothstep(320.0, 660.0, h)) * (1.0 - rock_t);
+	float cold_forest = 1.0 - smoothstep(-13300.0, -7800.0, w_pos.z);
+	forest *= mix(vec3(1.0), vec3(0.73, 0.83, 0.81), cold_forest);
+	forest_t *= (1.0 - smoothstep(mix(320.0, 590.0, cold_forest), mix(660.0, 880.0, cold_forest), h)) * (1.0 - rock_t);
 	vec3 col = mix(grass, forest, forest_t);
 
 	// 低地草甸与林隙泥土
@@ -153,15 +164,18 @@ void fragment() {
 	float snow_bias = gully * 120.0 + north_aspect * 90.0 - ridge * 60.0;
 	float snow_t = smoothstep(snow_line - 90.0, snow_line + 130.0, h + snow_bias + (d1 - 0.5) * 260.0)
 		* (1.0 - smoothstep(0.30, 0.60, slope - gully * 0.08));
+	snow_t *= 1.0 - volcano;
 	col = mix(col, snow, snow_t);
 
 	// 岸线砾石与沙滩
 	vec3 gravel = mix(vec3(0.25, 0.22, 0.17), vec3(0.49, 0.43, 0.33), 0.34 * d2 + 0.66 * d3);
 	vec3 sand = mix(vec3(0.46, 0.36, 0.22), vec3(0.71, 0.62, 0.43), 0.38 * d2 + 0.62 * d3);
-	gravel = mix(gravel, sand, limestone);
+	gravel = mix(gravel, sand, max(limestone, warm_south * 0.85));
 	gravel = mix(gravel, rock * 0.84, basalt);
+	gravel = mix(gravel, mix(vec3(0.59, 0.48, 0.34), vec3(0.84, 0.75, 0.56), d3), atoll);
+	gravel = mix(gravel, cinder, volcano);
 	float wet_shore = 1.0 - smoothstep(0.1, 2.7, h + (d2 - 0.5) * 2.1);
-	float shore = 1.0 - smoothstep(2.0, 10.5 + 2.5 * limestone, h + (d2 - 0.5) * 5.4);
+	float shore = 1.0 - smoothstep(2.0, 10.5 + 2.5 * max(limestone, warm_south * 0.85), h + (d2 - 0.5) * 5.4);
 	vec3 shore_color = mix(gravel, col, rock_t * 0.58);
 	shore_color *= mix(vec3(1.0), vec3(0.56, 0.65, 0.65), wet_shore * 0.73);
 	col = mix(col, shore_color, shore);

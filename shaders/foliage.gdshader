@@ -33,19 +33,23 @@ float eval_cloud_shadow(vec3 pos) {
 }
 
 void vertex() {
-	vec3 base_pos = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+	vec3 base_pos = MODEL_MATRIX[3].xyz;
 	float dist = length(base_pos - INV_VIEW_MATRIX[3].xyz);
 	float dist_scale = 1.0 - smoothstep(fade_start, fade_end, dist);
 	VERTEX *= dist_scale;
 
-	float sway_w = smoothstep(0.45, 5.5, VERTEX.y) * dist_scale;
+	float sway_fade = 1.0 - smoothstep(450.0, 750.0, dist);
+	float sway_w = smoothstep(0.45, 5.5, VERTEX.y) * dist_scale * sway_fade;
 	if (sway_w > 0.001) {
 		float phase = TIME * (1.7 + 0.55 * gust_strength) + base_pos.x * 0.11 + base_pos.z * 0.09;
 		float gust_amp = 0.07 + 0.055 * clamp(length(wind_vec) * 0.12 + gust_strength * 0.35, 0.0, 1.0);
-		vec3 world_sway = vec3(wind_vec.x, 0.0, wind_vec.y) * (0.028 * sway_w)
-			+ vec3(sin(phase), 0.0, cos(phase * 0.83)) * (gust_amp * sway_w);
-		mat3 inv_m = inverse(mat3(MODEL_MATRIX));
-		VERTEX += inv_m * world_sway;
+		vec2 sway_xz = wind_vec * (0.028 * sway_w)
+			+ vec2(sin(phase), cos(phase * 0.83)) * (gust_amp * sway_w);
+		vec2 m0 = MODEL_MATRIX[0].xz;
+		vec2 m2 = MODEL_MATRIX[2].xz;
+		float inv_s2 = 1.0 / max(dot(m0, m0), 1e-6);
+		VERTEX.x += dot(m0, sway_xz) * inv_s2;
+		VERTEX.z += dot(m2, sway_xz) * inv_s2;
 	}
 	w_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }

@@ -1,5 +1,5 @@
 extends Node
-## 北岭巡逻机。航线决策与气动控制独立更新。
+## 巡逻机。航线决策与气动控制独立更新。
 
 const Aircraft := preload("res://scripts/aircraft/aircraft.gd")
 const FlightInput := preload("res://scripts/aircraft/flight_input.gd")
@@ -7,7 +7,7 @@ const TerrainData := preload("res://scripts/terrain/terrain_data.gd")
 
 enum Phase { TAKEOFF, PATROL, INTERCEPT, EVADE, RETURN, REPOSITION }
 
-const PATROL := [Vector2(-3400, -800), Vector2(-5450, -2500), Vector2(-3750, -4950)]
+const PATROL_OFFSETS := [Vector2(-150, 3550), Vector2(-2200, 1850), Vector2(-500, -600)]
 const DECISION_STEP := 0.125
 const CLOSE_PASS_SECONDS := 5.0
 const SEPARATION_SECONDS := 7.0
@@ -17,6 +17,7 @@ var player: Aircraft
 var terrain: Node3D
 var phase := Phase.TAKEOFF
 var player_in_sight := false
+var service_center := Vector3.ZERO
 
 var _controller := FlightInput.new()
 var _patrol_leg := 0
@@ -31,6 +32,8 @@ var _last_seen := Vector3.ZERO
 var _memory := 0.0
 var _direction := Vector3.RIGHT
 var _launch_heading := Vector3.RIGHT
+var _launch_origin := Vector3.ZERO
+var _home: Dictionary
 
 
 func _ready() -> void:
@@ -39,7 +42,11 @@ func _ready() -> void:
 	add_child(_controller)
 
 
-func reset() -> void:
+func reset(airport: Dictionary) -> void:
+	_home = airport
+	var center: Vector2 = airport.center
+	var service := center + Vector2(TerrainData.SUPPLY_OFFSET, 0.0).rotated(airport.angle)
+	service_center = Vector3(service.x, airport.elevation, service.y)
 	phase = Phase.TAKEOFF
 	player_in_sight = false
 	_patrol_leg = 0
@@ -50,6 +57,7 @@ func reset() -> void:
 	_separation_time = 0.0
 	_memory = 0.0
 	_launch_heading = -aircraft.global_basis.z
+	_launch_origin = aircraft.global_position
 	_direction = _launch_heading
 	_controller.reset_state()
 
@@ -61,10 +69,10 @@ func step(delta: float, needs_supply: bool, incoming_pulse: bool) -> void:
 		_decide(needs_supply, incoming_pulse)
 	_controller.steer_toward(_direction, delta)
 	if phase == Phase.TAKEOFF and aircraft.on_ground:
-		var cross_track := aircraft.global_position.z - TerrainData.NORTH_RUNWAY_CENTER.y
+		var cross_track := (aircraft.global_position - _launch_origin).dot(_launch_heading.cross(Vector3.UP))
 		var nose := -aircraft.global_basis.z
 		var yaw := angle_difference(atan2(nose.x, -nose.z), atan2(_launch_heading.x, -_launch_heading.z))
-		aircraft.cmd_rudder = clampf(yaw * 2.2 - cross_track * signf(_launch_heading.x) * 0.045, -0.8, 0.8)
+		aircraft.cmd_rudder = clampf(yaw * 2.2 - cross_track * 0.045, -0.8, 0.8)
 
 
 func _decide(needs_supply: bool, incoming_pulse: bool) -> void:
@@ -118,8 +126,7 @@ func _decide(needs_supply: bool, incoming_pulse: bool) -> void:
 		speed_target = 77.0
 	elif needs_supply:
 		phase = Phase.RETURN
-		var service := TerrainData.supply_center(TerrainData.NORTH_RUNWAY_CENTER)
-		goal = Vector3(service.x, TerrainData.NORTH_RUNWAY_ELEV + 340.0, service.y)
+		goal = service_center + Vector3.UP * 340.0
 		speed_target = 72.0
 	elif _separation_time > 0.0:
 		phase = Phase.REPOSITION
@@ -138,11 +145,12 @@ func _decide(needs_supply: bool, incoming_pulse: bool) -> void:
 		speed_target = clampf(player.airspeed + (distance - 190.0) * 0.08, 43.0, 77.0)
 	else:
 		phase = Phase.PATROL
-		var waypoint: Vector2 = PATROL[_patrol_leg]
+		var center: Vector2 = _home.center
+		var waypoint := center + (PATROL_OFFSETS[_patrol_leg] as Vector2).rotated(_home.angle)
 		if Vector2(p.x, p.z).distance_to(waypoint) < 420.0:
-			_patrol_leg = (_patrol_leg + 1) % PATROL.size()
-			waypoint = PATROL[_patrol_leg]
-		goal = Vector3(waypoint.x, 1040.0, waypoint.y)
+			_patrol_leg = (_patrol_leg + 1) % PATROL_OFFSETS.size()
+			waypoint = center + (PATROL_OFFSETS[_patrol_leg] as Vector2).rotated(_home.angle)
+		goal = Vector3(waypoint.x, _home.elevation + 600.0, waypoint.y)
 
 	aircraft.throttle = clampf(0.55 + (speed_target - aircraft.airspeed) * 0.062, 0.05, 1.0)
 	var course := Vector3(goal.x - p.x, 0.0, goal.z - p.z).normalized()

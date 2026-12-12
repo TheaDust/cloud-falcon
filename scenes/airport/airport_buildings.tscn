@@ -1,0 +1,108 @@
+[gd_scene load_steps=12 format=3]
+
+[ext_resource type="Material" path="res://scenes/airport/trim.tres" id="1_trim"]
+[ext_resource type="Material" path="res://scenes/airport/wall.tres" id="2_wall"]
+[ext_resource type="Material" path="res://scenes/airport/window.tres" id="3_window"]
+[ext_resource type="PackedScene" path="res://scenes/airport/hangar.tscn" id="4_hangar"]
+[ext_resource type="PackedScene" path="res://scenes/airport/control_tower.tscn" id="5_control_tower"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_TankCradle"]
+size = Vector3(7.6, 1.4, 2.6)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_FuelTank"]
+top_radius = 2.4
+bottom_radius = 2.4
+height = 10.0
+radial_segments = 14
+
+[sub_resource type="BoxMesh" id="BoxMesh_RadomeBase"]
+size = Vector3(5.2, 3.6, 5.2)
+
+[sub_resource type="SphereMesh" id="SphereMesh_Radome"]
+radius = 2.9
+height = 5.4
+
+[sub_resource type="BoxMesh" id="BoxMesh_LightPole"]
+size = Vector3(0.32, 11.5, 0.32)
+
+[sub_resource type="BoxMesh" id="BoxMesh_LampHead"]
+size = Vector3(1.8, 0.45, 0.9)
+
+[node name="AirportBuildings" type="Node3D"]
+
+[node name="Hangar1" parent="." instance=ExtResource("4_hangar")]
+position = Vector3(-430, 0, -78)
+
+[node name="Hangar2" parent="." instance=ExtResource("4_hangar")]
+position = Vector3(-386, 0, -78)
+
+[node name="Hangar3" parent="." instance=ExtResource("4_hangar")]
+position = Vector3(-342, 0, -78)
+
+[node name="ControlTower" parent="." instance=ExtResource("5_control_tower")]
+position = Vector3(-470, 0, -70)
+
+[node name="TankCradle1" type="MeshInstance3D" parent="."]
+position = Vector3(-302, 0.7, -74.5)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_TankCradle")
+
+[node name="FuelTank1" type="MeshInstance3D" parent="."]
+position = Vector3(-302, 3.2, -74.5)
+rotation = Vector3(0, 0, 1.5707963267948966)
+material_override = ExtResource("2_wall")
+mesh = SubResource("CylinderMesh_FuelTank")
+
+[node name="TankCradle2" type="MeshInstance3D" parent="."]
+position = Vector3(-302, 0.7, -81.5)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_TankCradle")
+
+[node name="FuelTank2" type="MeshInstance3D" parent="."]
+position = Vector3(-302, 3.2, -81.5)
+rotation = Vector3(0, 0, 1.5707963267948966)
+material_override = ExtResource("2_wall")
+mesh = SubResource("CylinderMesh_FuelTank")
+
+[node name="RadomeBase" type="MeshInstance3D" parent="."]
+position = Vector3(-485, 1.8, -74)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_RadomeBase")
+
+[node name="Radome" type="MeshInstance3D" parent="."]
+position = Vector3(-485, 5.2, -74)
+material_override = ExtResource("2_wall")
+mesh = SubResource("SphereMesh_Radome")
+
+[node name="LightPole1" type="MeshInstance3D" parent="."]
+position = Vector3(-442, 5.75, -63.5)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_LightPole")
+
+[node name="LampHead1" type="MeshInstance3D" parent="."]
+position = Vector3(-442, 11.6, -63)
+cast_shadow = 0
+material_override = ExtResource("3_window")
+mesh = SubResource("BoxMesh_LampHead")
+
+[node name="LightPole2" type="MeshInstance3D" parent="."]
+position = Vector3(-386, 5.75, -63.5)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_LightPole")
+
+[node name="LampHead2" type="MeshInstance3D" parent="."]
+position = Vector3(-386, 11.6, -63)
+cast_shadow = 0
+material_override = ExtResource("3_window")
+mesh = SubResource("BoxMesh_LampHead")
+
+[node name="LightPole3" type="MeshInstance3D" parent="."]
+position = Vector3(-330, 5.75, -63.5)
+material_override = ExtResource("1_trim")
+mesh = SubResource("BoxMesh_LightPole")
+
+[node name="LampHead3" type="MeshInstance3D" parent="."]
+position = Vector3(-330, 11.6, -63)
+cast_shadow = 0
+material_override = ExtResource("3_window")
+mesh = SubResource("BoxMesh_LampHead")

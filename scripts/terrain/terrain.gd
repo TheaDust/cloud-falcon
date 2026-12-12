@@ -2,6 +2,14 @@ extends Node3D
 ## 地形节点：驱动数据生成，构建分块网格、植被、水面、跑道与机场附属物。
 
 const TerrainData := preload("res://scripts/terrain/terrain_data.gd")
+const Props := preload("res://scripts/terrain/props.gd")
+const Runway := preload("res://scripts/terrain/runway.gd")
+const RUNWAY_SCENE := preload("res://scenes/airport/runway.tscn")
+const AIRPORT_BUILDINGS := preload("res://scenes/airport/airport_buildings.tscn")
+const AIRPORT_WALL := preload("res://scenes/airport/wall.tres")
+const AIRPORT_ROOF := preload("res://scenes/airport/roof.tres")
+const AIRPORT_WINDOW := preload("res://scenes/airport/window.tres")
+const AIRPORT_BEACON := preload("res://scenes/airport/beacon.tres")
 
 signal build_finished
 
@@ -23,10 +31,13 @@ var _runway_light_mat: StandardMaterial3D
 var _tower_beacon_mat: StandardMaterial3D
 var _papi_units: Array[Dictionary] = []
 var _lighthouse_rotor: Node3D
+var _lighthouse_rotors: Array[Node3D] = []
 var _lighthouse_beam_mat: StandardMaterial3D
 var _world_light_clock := 0.0
+var _thread_progress := 0.38
 
 var _thread: Thread
+var _outer_thread: Thread
 var _chunks: Array = []
 var _vegetation: Array = []
 var _minimap_image: Image
@@ -41,6 +52,7 @@ var _detail_noise_tex: NoiseTexture2D
 var _detail_normal_tex: NoiseTexture2D
 var _rock_normal_tex: NoiseTexture2D
 var _airport_window_mat: StandardMaterial3D
+var _props: Props
 
 
 func start_build() -> void:
@@ -48,9 +60,35 @@ func start_build() -> void:
 	_run_build()
 
 
-## 地表高度（含跑道面厚度），供飞机起落架与碰撞使用
+func _exit_tree() -> void:
+	if _outer_thread != null and _outer_thread.is_started():
+		_outer_thread.wait_to_finish()
+		_outer_thread = null
+	if _thread != null and _thread.is_started():
+		_thread.wait_to_finish()
+		_thread = null
+
+
+func runway_spawn(airport_index: int, ground_clearance: float, stagger := 0.0) -> Transform3D:
+	var airport: Dictionary = TerrainData.AIRPORTS[airport_index]
+	var center: Vector2 = airport.center
+	var forward := Vector2.from_angle(airport.angle)
+	var point := center + forward * (90.0 - TerrainData.RUNWAY_LENGTH * 0.5 + stagger)
+	return Transform3D(Basis.looking_at(Vector3(forward.x, 0.0, forward.y)),
+		Vector3(point.x, surface_at(point.x, point.y) + ground_clearance, point.y))
+
+
+## 地表高度（含跑道和公路路面），供飞机起落架与碰撞使用。
 func surface_at(x: float, z: float) -> float:
-	return data.height_at(x, z) + (RUNWAY_SURFACE if data.on_runway(x, z) else 0.0)
+	var height := data.height_at(x, z)
+	if data.on_runway(x, z):
+		return height + RUNWAY_SURFACE
+	if height >= 0.0:
+		var distance := data.road_distance(x, z)
+		var shoulder_edge := TerrainData.ROAD_HALF_WIDTH + TerrainData.ROAD_SHOULDER
+		if distance < shoulder_edge:
+			height += TerrainData.ROAD_LIFT * (1.0 - smoothstep(TerrainData.ROAD_HALF_WIDTH, shoulder_edge, distance))
+	return height
 
 
 ## 沿线段采样地形，返回第一处遮挡的比例。雷达与对战弹道共用。
@@ -65,22 +103,29 @@ func clear_fraction(from: Vector3, to: Vector3) -> float:
 
 
 func _run_build() -> void:
-	# 1. 高度场：主线程分片生成（噪声调用无法并行）
+	# 1. 外围高度带 + 森林遮罩异步预计算，与主线程内海分片生成重叠
 	data.generate_begin()
-	while not data.generate_step(20):
-		load_progress = data.progress * 0.55
+	_outer_thread = Thread.new()
+	_outer_thread.start(_outer_prebuild_work)
+	while not data.generate_step(256):
+		load_progress = data.progress * 0.95
 		await get_tree().process_frame
-	load_progress = 0.55
+	while _outer_thread.is_alive():
+		await get_tree().process_frame
+	_outer_thread.wait_to_finish()
+	_outer_thread = null
+	load_progress = 0.38
+	_thread_progress = 0.38
 
-	# 2. 分块网格数组 + 植被采样 + 贴图：子线程
+	# 2. 外围地形 + 路网规划与挖填 + 分块网格 + 植被 + 贴图：子线程
 	_thread = Thread.new()
 	_thread.start(_thread_work)
 	while _thread.is_alive():
-		load_progress = 0.58
+		load_progress = _thread_progress
 		await get_tree().process_frame
 	_thread.wait_to_finish()
 	_thread = null
-	load_progress = 0.7
+	load_progress = 0.72
 
 	# 3. 材质与贴图
 	_make_materials()
@@ -94,8 +139,8 @@ func _run_build() -> void:
 			continue
 		_add_chunk(idx)
 		added += 1
-		if added % 16 == 0:
-			load_progress = 0.7 + 0.2 * float(idx + 1) / total
+		if added % 96 == 0:
+			load_progress = 0.72 + 0.18 * float(idx + 1) / total
 			await get_tree().process_frame
 
 	# 5. 植被
@@ -109,30 +154,53 @@ func _run_build() -> void:
 			_add_plants(idx, kind, plants[kind])
 		_vegetation[idx] = []
 		added += 1
-		if added % 32 == 0:
-			load_progress = 0.9 + 0.08 * float(idx + 1) / total
+		if added % 256 == 0:
+			load_progress = 0.90 + 0.08 * float(idx + 1) / total
 			await get_tree().process_frame
 
-	# 6. 水面、跑道、机场
+	# 6. 水面、跑道、机场、灯塔
 	_add_water()
 	for airport in TerrainData.AIRPORTS:
 		_airport_windsocks.append(_add_airport(airport))
 	if not _runway_mats.is_empty():
 		_runway_mat = _runway_mats[0]
 	windsock = _airport_windsocks[0]
-	_add_lighthouse()
+	_add_lighthouses()
+
+	# 7. 公路、桥梁与村镇
+	_props = Props.new()
+	_props.name = "Props"
+	add_child(_props)
+	_props.build(data, _detail_noise_tex, _detail_normal_tex)
 
 	load_progress = 1.0
 	loading = false
 	build_finished.emit()
 
 
-func _thread_work() -> void:
+func _outer_prebuild_work() -> void:
+	data.compute_outer_bands(10)
 	data.build_forest_mask()
+
+
+func _thread_work() -> void:
+	data.merge_outer_bands()
+	_thread_progress = 0.44
+	data.plan_routes()
+	_thread_progress = 0.48
+	data.carve_routes()
+	_thread_progress = 0.52
+	data.build_clear_mask()
+	_thread_progress = 0.56
 	_chunks = data.build_all_chunks()
+	_thread_progress = 0.62
 	_vegetation = data.build_all_vegetation(_chunks)
-	_minimap_image = data.build_minimap_image(448)
+	_thread_progress = 0.68
+	_minimap_image = data.build_minimap_image(560)
+	_thread_progress = 0.70
 	_terrain_map_image = data.build_terrain_map_image(1024)
+	data.release_build_buffers()
+	_thread_progress = 0.72
 
 
 func _make_materials() -> void:
@@ -184,8 +252,10 @@ func _make_materials() -> void:
 	_terrain_mat.set_shader_parameter("rock_normal", _rock_normal_tex)
 	_terrain_mat.set_shader_parameter("terrain_map", ImageTexture.create_from_image(_terrain_map_image))
 	_terrain_mat.set_shader_parameter("world_size", TerrainData.SIZE)
+	_terrain_mat.set_shader_parameter("atoll_center", TerrainData.ATOLL)
+	_terrain_mat.set_shader_parameter("volcano_center", TerrainData.VOLCANO)
 
-	_plant_meshes = [_build_tree_mesh(), _build_broadleaf_mesh(), _build_shrub_mesh()]
+	_plant_meshes = [_build_spruce_mesh(), _build_broadleaf_mesh(), _build_shrub_mesh(), _build_pine_mesh(), _build_larch_mesh()]
 	var foliage_shader := preload("res://shaders/foliage.gdshader")
 	_tree_mat = ShaderMaterial.new()
 	_tree_mat.shader = foliage_shader
@@ -199,25 +269,25 @@ func _make_materials() -> void:
 	_shrub_mat.set_shader_parameter("fade_start", 1350.0)
 	_shrub_mat.set_shader_parameter("fade_end", 1800.0)
 
-	_airport_window_mat = StandardMaterial3D.new()
-	_airport_window_mat.albedo_color = Color(0.24, 0.34, 0.44)
-	_airport_window_mat.roughness = 0.15
-	_airport_window_mat.metallic = 0.3
-	_airport_window_mat.emission_enabled = true
-	_airport_window_mat.emission = Color(1.0, 0.78, 0.42)
-	_airport_window_mat.emission_energy_multiplier = 0.08
+	_airport_window_mat = AIRPORT_WINDOW.duplicate()
+	_tower_beacon_mat = AIRPORT_BEACON.duplicate()
+	# 无光照材质的发光属性不会随 duplicate() 复制。
+	_tower_beacon_mat.emission_enabled = AIRPORT_BEACON.emission_enabled
+	_tower_beacon_mat.emission = AIRPORT_BEACON.emission
+	_tower_beacon_mat.emission_energy_multiplier = AIRPORT_BEACON.emission_energy_multiplier
 
 
 func _add_chunk(idx: int) -> void:
 	var arr: Array = _chunks[idx]
 	var indices: PackedInt32Array = arr[2]
+	var lods: Dictionary = arr[3] if arr.size() > 3 else {}
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = arr[0]
 	arrays[Mesh.ARRAY_NORMAL] = arr[1]
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
 	var mi := MeshInstance3D.new()
 	mi.name = "Chunk_%d_%d" % [idx % TerrainData.CHUNK_COUNT, idx / TerrainData.CHUNK_COUNT]
 	mi.mesh = mesh
@@ -227,7 +297,7 @@ func _add_chunk(idx: int) -> void:
 
 
 func _add_plants(idx: int, kind: int, pts: PackedFloat32Array) -> void:
-	var count := pts.size() / 5
+	var count := pts.size() / TerrainData.PLANT_STRIDE
 	if count == 0:
 		return
 	var mm := MultiMesh.new()
@@ -235,16 +305,9 @@ func _add_plants(idx: int, kind: int, pts: PackedFloat32Array) -> void:
 	mm.use_colors = true
 	mm.mesh = _plant_meshes[kind]
 	mm.instance_count = count
-	for i in count:
-		var o := i * 5
-		var s := pts[o + 3]
-		var turn := pts[o + 4]
-		var basis := Basis(Vector3.UP, turn).scaled(Vector3(s, s * 1.1, s))
-		mm.set_instance_transform(i, Transform3D(basis, Vector3(pts[o], pts[o + 1] - 0.3, pts[o + 2])))
-		var tint := 0.5 + 0.5 * sin(turn * 4.0)
-		mm.set_instance_color(i, Color(0.76, 0.87, 0.96).lerp(Color(1.0, 0.98, 0.78), tint))
+	mm.buffer = pts
 	var mmi := MultiMeshInstance3D.new()
-	var plant_name: String = ["Conifers", "Broadleaves", "Shrubs"][kind]
+	var plant_name: String = ["Spruces", "Broadleaves", "Shrubs", "Pines", "Larches"][kind]
 	mmi.name = "%s_%d_%d" % [plant_name, idx % TerrainData.CHUNK_COUNT, idx / TerrainData.CHUNK_COUNT]
 	mmi.multimesh = mm
 	mmi.material_override = _shrub_mat if kind == TerrainData.Plant.SHRUB else _tree_mat
@@ -253,6 +316,43 @@ func _add_plants(idx: int, kind: int, pts: PackedFloat32Array) -> void:
 	if kind == TerrainData.Plant.SHRUB:
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mmi)
+
+
+func _build_plant_lod_mesh(lod0_st: SurfaceTool, lod_entries: Array) -> ArrayMesh:
+	var base_arrays := lod0_st.commit_to_arrays()
+	var verts: PackedVector3Array = base_arrays[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array = base_arrays[Mesh.ARRAY_NORMAL]
+	var cols: PackedColorArray = base_arrays[Mesh.ARRAY_COLOR]
+	var lod0_idx := PackedInt32Array()
+	lod0_idx.resize(verts.size())
+	for i in verts.size():
+		lod0_idx[i] = i
+	var lods := {}
+	for entry: Array in lod_entries:
+		var threshold := float(entry[0])
+		var lod_st: SurfaceTool = entry[1]
+		var lod_arrays := lod_st.commit_to_arrays()
+		var lv: PackedVector3Array = lod_arrays[Mesh.ARRAY_VERTEX]
+		var ln: PackedVector3Array = lod_arrays[Mesh.ARRAY_NORMAL]
+		var lc: PackedColorArray = lod_arrays[Mesh.ARRAY_COLOR]
+		var base := verts.size()
+		verts.append_array(lv)
+		norms.append_array(ln)
+		cols.append_array(lc)
+		var lidx := PackedInt32Array()
+		lidx.resize(lv.size())
+		for k in lv.size():
+			lidx[k] = base + k
+		lods[threshold] = lidx
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_COLOR] = cols
+	arrays[Mesh.ARRAY_INDEX] = lod0_idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
+	return mesh
 
 
 func _build_broadleaf_mesh() -> ArrayMesh:
@@ -264,7 +364,18 @@ func _build_broadleaf_mesh() -> ArrayMesh:
 	_add_leaf_cluster(st, Vector3(-0.15, 5.4, 2.0), Vector3(3.25, 2.35, 2.60), 0.32, Color("#5a783c"))
 	_add_leaf_cluster(st, Vector3(0.80, 6.6, -1.95), Vector3(3.05, 2.75, 2.7), 0.76, Color("#526e39"))
 	_add_leaf_cluster(st, Vector3(-0.75, 7.2, 0.3), Vector3(3.25, 2.80, 2.95), 0.43, Color("#648642"))
-	return st.commit()
+
+	var lod1 := SurfaceTool.new()
+	lod1.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_cone(lod1, 0.0, 5.5, 0.48, 0.20, 4, Color("#64513b"), false)
+	_add_leaf_cluster(lod1, Vector3(0.2, 6.1, 0.0), Vector3(4.7, 3.6, 4.2), 0.28, Color("#54773b"), 5)
+
+	var lod2 := SurfaceTool.new()
+	lod2.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_cone(lod2, 0.0, 5.0, 0.46, 0.0, 4, Color("#64513b"), false)
+	_add_bipyramid(lod2, Vector3(0.2, 6.1, 0.0), Vector3(4.7, 3.7, 4.2), Color("#5b7e3e"), Color("#3c552a"), 4)
+
+	return _build_plant_lod_mesh(st, [[0.60, lod1], [1.45, lod2]])
 
 
 func _build_shrub_mesh() -> ArrayMesh:
@@ -273,24 +384,29 @@ func _build_shrub_mesh() -> ArrayMesh:
 	_add_leaf_cluster(st, Vector3(-1.22, 0.72, -0.42), Vector3(1.9, 1.07, 1.5), 0.12, Color("#506839"))
 	_add_leaf_cluster(st, Vector3(1.20, 0.79, -0.1), Vector3(2.2, 1.13, 1.8), 0.41, Color("#658144"))
 	_add_leaf_cluster(st, Vector3(-0.4, 1.06, 0.98), Vector3(1.65, 1.38, 1.7), 0.69, Color("#708749"))
-	return st.commit()
+
+	var lod1 := SurfaceTool.new()
+	lod1.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var shrub_col := Color("#607c43")
+	_add_bipyramid(lod1, Vector3(0.0, 0.9, 0.1), Vector3(3.0, 1.35, 2.1), shrub_col.lightened(0.04), shrub_col.darkened(0.28), 4)
+
+	return _build_plant_lod_mesh(st, [[0.40, lod1]])
 
 
-func _add_leaf_cluster(st: SurfaceTool, center: Vector3, size: Vector3, twist: float, color: Color) -> void:
-	const SIDES := 6
+func _add_leaf_cluster(st: SurfaceTool, center: Vector3, size: Vector3, twist: float, color: Color, sides: int = 6) -> void:
 	var lower := PackedVector3Array()
 	var upper := PackedVector3Array()
-	for i in SIDES:
-		var angle := TAU * i / SIDES + twist
+	for i in sides:
+		var angle := TAU * i / sides + twist
 		var spread := 0.87 + 0.17 * sin(i * 2.3 + twist * 7.0)
 		var lift := 0.16 * sin(i * 3.1 + twist * 9.0)
 		lower.append(center + size * Vector3(cos(angle) * spread, -0.28 + lift, sin(angle) * spread))
-		angle += PI / SIDES
+		angle += PI / sides
 		upper.append(center + size * Vector3(cos(angle) * 0.76, 0.46 - lift, sin(angle) * 0.76))
 	var top := center + size * Vector3(0.13, 1.0, -0.14)
 	var bottom := center - Vector3.UP * size.y
-	for i in SIDES:
-		var next := (i + 1) % SIDES
+	for i in sides:
+		var next := (i + 1) % sides
 		var tint := color.lightened(0.055 * sin(i * 1.9 + twist * 8.0))
 		_tri(st, upper[i], top, upper[next], tint.lightened(0.04))
 		_tri(st, lower[i], upper[i], lower[next], tint)
@@ -298,8 +414,8 @@ func _add_leaf_cluster(st: SurfaceTool, center: Vector3, size: Vector3, twist: f
 		_tri(st, bottom, lower[i], lower[next], tint.darkened(0.30))
 
 
-## 针叶树使用错开的枝梢轮廓和不同深浅的树冠层。
-func _build_tree_mesh() -> ArrayMesh:
+## 云杉用错开的枝梢形成深绿尖塔状树冠。
+func _build_spruce_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	_add_cone(st, 0.0, 2.4, 0.26, 0.16, 5, Color(0.30, 0.22, 0.15))
@@ -307,7 +423,92 @@ func _build_tree_mesh() -> ArrayMesh:
 	_add_crown(st, 3.55, 6.5, 1.80, 0.39, Color("#38583a"))
 	_add_crown(st, 4.8, 7.9, 1.45, 0.14, Color("#415f3a"))
 	_add_crown(st, 6.05, 9.4, 1.02, 0.48, Color("#506e42"))
-	return st.commit()
+
+	var lod1 := SurfaceTool.new()
+	lod1.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_cone(lod1, 0.0, 2.4, 0.26, 0.16, 4, Color(0.30, 0.22, 0.15), false)
+	_add_simple_cone(lod1, 2.15, 6.4, 2.0, 5, Color("#365538"), 0.15)
+	_add_simple_cone(lod1, 5.0, 9.4, 1.35, 5, Color("#4c6b40"), 0.48)
+
+	var lod2 := SurfaceTool.new()
+	lod2.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_simple_cone(lod2, 1.5, 9.4, 1.95, 5, Color("#3d5d3b"), 0.2)
+
+	return _build_plant_lod_mesh(st, [[0.60, lod1], [1.45, lod2]])
+
+
+## 海岸松露出长树干，宽冠向一侧伸展。
+func _build_pine_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_cone(st, 0.0, 7.4, 0.36, 0.14, 6, Color("#745540"))
+	_add_leaf_cluster(st, Vector3(-1.9, 6.4, 0.2), Vector3(2.9, 1.30, 2.35), 0.29, Color("#3e6336"))
+	_add_leaf_cluster(st, Vector3(2.3, 7.3, 0.85), Vector3(3.7, 1.65, 2.95), 0.61, Color("#4f7339"))
+	_add_leaf_cluster(st, Vector3(0.6, 8.3, -1.0), Vector3(3.0, 1.55, 2.6), 0.13, Color("#607d41"))
+
+	var lod1 := SurfaceTool.new()
+	lod1.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_cone(lod1, 0.0, 7.2, 0.36, 0.14, 4, Color("#745540"), false)
+	_add_leaf_cluster(lod1, Vector3(0.5, 7.4, 0.1), Vector3(4.8, 2.2, 3.4), 0.35, Color("#4f7339"), 4)
+
+	var lod2 := SurfaceTool.new()
+	lod2.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_cone(lod2, 0.0, 7.0, 0.36, 0.0, 4, Color("#745540"), false)
+	var pine_col := Color("#53763c")
+	_add_bipyramid(lod2, Vector3(0.5, 7.4, 0.1), Vector3(4.8, 2.2, 3.4), pine_col.lightened(0.04), pine_col.darkened(0.28), 4)
+
+	return _build_plant_lod_mesh(st, [[0.60, lod1], [1.45, lod2]])
+
+
+## 落叶松用疏朗的细塔冠和偏暖的枝叶区别于云杉。
+func _build_larch_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_cone(st, 0.0, 9.6, 0.25, 0.055, 5, Color("#71573c"))
+	_add_crown(st, 3.9, 6.55, 1.85, 0.38, Color("#687343"))
+	_add_crown(st, 5.7, 8.30, 1.55, 0.02, Color("#7d8341"))
+	_add_crown(st, 7.45, 11.2, 1.08, 0.46, Color("#96904c"))
+
+	var lod1 := SurfaceTool.new()
+	lod1.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_cone(lod1, 0.0, 4.5, 0.25, 0.14, 4, Color("#71573c"), false)
+	_add_simple_cone(lod1, 3.9, 7.8, 1.85, 4, Color("#737b42"), 0.20)
+	_add_simple_cone(lod1, 6.5, 11.2, 1.30, 4, Color("#928d4b"), 0.48)
+
+	var lod2 := SurfaceTool.new()
+	lod2.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_simple_cone(lod2, 3.2, 11.2, 1.75, 5, Color("#7e8244"), 0.2)
+
+	return _build_plant_lod_mesh(st, [[0.60, lod1], [1.45, lod2]])
+
+
+func _add_simple_cone(st: SurfaceTool, base: float, top: float, radius: float, sides: int, color: Color, twist: float = 0.0) -> void:
+	var edge := PackedVector3Array()
+	edge.resize(sides)
+	for i in sides:
+		var angle := TAU * i / sides + twist
+		edge[i] = Vector3(cos(angle) * radius, base, sin(angle) * radius)
+	var apex := Vector3(0.0, top, 0.0)
+	var base_center := Vector3(0.0, base + 0.2, 0.0)
+	var under := color.darkened(0.24)
+	for i in sides:
+		var next := edge[(i + 1) % sides]
+		_tri(st, edge[i], apex, next, color)
+		_tri(st, base_center, edge[i], next, under)
+
+
+func _add_bipyramid(st: SurfaceTool, center: Vector3, size: Vector3, top_color: Color, bottom_color: Color, sides: int = 4, twist: float = 0.35) -> void:
+	var ring := PackedVector3Array()
+	ring.resize(sides)
+	for i in sides:
+		var angle := TAU * i / sides + twist
+		ring[i] = center + Vector3(cos(angle) * size.x, 0.0, sin(angle) * size.z)
+	var top := center + Vector3(0.0, size.y, 0.0)
+	var bottom := center - Vector3(0.0, size.y, 0.0)
+	for i in sides:
+		var next := ring[(i + 1) % sides]
+		_tri(st, ring[i], top, next, top_color)
+		_tri(st, bottom, ring[i], next, bottom_color)
 
 
 func _add_crown(st: SurfaceTool, base: float, top: float, radius: float, twist: float, color: Color) -> void:
@@ -324,7 +525,7 @@ func _add_crown(st: SurfaceTool, base: float, top: float, radius: float, twist: 
 		_tri(st, Vector3(0, base + 0.28, 0), edge[i], next, color.darkened(0.24))
 
 
-func _add_cone(st: SurfaceTool, y0: float, y1: float, r0: float, r1: float, sides: int, col: Color) -> void:
+func _add_cone(st: SurfaceTool, y0: float, y1: float, r0: float, r1: float, sides: int, col: Color, include_bottom: bool = true) -> void:
 	for i in sides:
 		var a0 := TAU * float(i) / sides
 		var a1 := TAU * float(i + 1) / sides
@@ -336,10 +537,9 @@ func _add_cone(st: SurfaceTool, y0: float, y1: float, r0: float, r1: float, side
 		_tri(st, p0, q0, p1, col)
 		if r1 > 0.001:
 			_tri(st, p1, q0, q1, col)
-		else:
-			_tri(st, p1, q0, q1, col)
 		# 底面
-		_tri(st, Vector3(0, y0, 0), p0, p1, col.darkened(0.3))
+		if include_bottom:
+			_tri(st, Vector3(0, y0, 0), p0, p1, col.darkened(0.3))
 
 
 func _tri(st: SurfaceTool, v0: Vector3, v1: Vector3, v2: Vector3, col: Color) -> void:
@@ -419,49 +619,10 @@ func _add_airport(airport: Dictionary) -> Node3D:
 	add_child(site)
 	var y := RUNWAY_SURFACE
 
-	# 跑道专用材质（支持按跑道朝向绘制 09/27 或 18/36 番号）
-	var rw_mat := ShaderMaterial.new()
-	rw_mat.shader = preload("res://shaders/runway.gdshader")
-	rw_mat.set_shader_parameter("length_m", TerrainData.RUNWAY_LENGTH)
-	rw_mat.set_shader_parameter("width_m", TerrainData.RUNWAY_WIDTH)
-	rw_mat.set_shader_parameter("detail_noise", _detail_noise_tex)
-	rw_mat.set_shader_parameter("detail_normal", _detail_normal_tex)
-	var is_ns: bool = absf(float(airport.angle)) > 0.4
-	rw_mat.set_shader_parameter("heading_a", 18 if is_ns else 9)
-	rw_mat.set_shader_parameter("heading_b", 36 if is_ns else 27)
-	_runway_mats.append(rw_mat)
-
-	# 碎石路肩（高密度细砾石质感，柔化跑道边缘）
-	var shoulder_mat := StandardMaterial3D.new()
-	shoulder_mat.albedo_color = Color(0.32, 0.31, 0.28)
-	shoulder_mat.albedo_texture = _detail_noise_tex
-	shoulder_mat.uv1_scale = Vector3(26.0, 260.0, 1.0)
-	shoulder_mat.normal_enabled = true
-	shoulder_mat.normal_texture = _detail_normal_tex
-	shoulder_mat.normal_scale = 0.45
-	shoulder_mat.roughness = 0.98
-	var shoulder_plane := PlaneMesh.new()
-	shoulder_plane.size = Vector2(TerrainData.RUNWAY_WIDTH + 18.0, TerrainData.RUNWAY_LENGTH + 44.0)
-	var shoulder := MeshInstance3D.new()
-	shoulder.name = "RunwayShoulder"
-	shoulder.mesh = shoulder_plane
-	shoulder.material_override = shoulder_mat
-	shoulder.position.y = y - 0.04
-	shoulder.rotation.y = PI * 0.5
-	shoulder.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	site.add_child(shoulder)
-
-	# 跑道面
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(TerrainData.RUNWAY_WIDTH, TerrainData.RUNWAY_LENGTH)
-	var rw := MeshInstance3D.new()
-	rw.name = "Runway"
-	rw.mesh = plane
-	rw.material_override = rw_mat
-	rw.position.y = y
-	rw.rotation.y = PI * 0.5  # PlaneMesh 的 Y 轴（UV.y）转到世界 X 方向
-	rw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	site.add_child(rw)
+	var runway: Runway = RUNWAY_SCENE.instantiate()
+	runway.position.y = y
+	_runway_mats.append(runway.configure(airport.angle, _detail_noise_tex, _detail_normal_tex))
+	site.add_child(runway)
 	_add_runway_lights(site, y)
 
 	# 停机坪与两条联络滑行道（避开西端 PAPI，保持跑道表面无遮挡）
@@ -500,101 +661,10 @@ func _add_airport(airport: Dictionary) -> Node3D:
 		tw_line.position = Vector3(tx, y - 0.012, -35.5)
 		tw_line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	# 机库、塔台与油罐/雷达设施（装饰）
-	var wall := StandardMaterial3D.new()
-	wall.albedo_color = Color(0.73, 0.75, 0.77)
-	wall.roughness = 0.85
-	var trim := StandardMaterial3D.new()
-	trim.albedo_color = Color(0.24, 0.27, 0.30)
-	trim.roughness = 0.68
-	var roof := StandardMaterial3D.new()
-	roof.albedo_color = Color(0.28, 0.34, 0.41) if airport.supply else (airport.color as Color).darkened(0.46)
-	roof.roughness = 0.68
-
-	for i in 3:
-		var hx := -430.0 + i * 44.0
-		var hz := -78.0
-		var plinth := _box(site, Vector3(35.2, 0.7, 27.2), trim)
-		plinth.position = Vector3(hx, 0.35, hz)
-		var hangar := _box(site, Vector3(34.0, 10.6, 26.0), wall)
-		hangar.position = Vector3(hx, 5.6, hz)
-		var eave := _box(site, Vector3(36.2, 1.0, 28.0), roof)
-		eave.position = Vector3(hx, 11.4, hz)
-		var roof_mid := _box(site, Vector3(35.0, 0.9, 21.0), roof)
-		roof_mid.position = Vector3(hx, 12.2, hz)
-		var roof_ridge := _box(site, Vector3(33.8, 0.9, 11.0), trim)
-		roof_ridge.position = Vector3(hx, 12.9, hz)
-		# 面向机坪的机库大门与夜间门口灯带
-		var door_frame := _box(site, Vector3(22.0, 8.2, 0.45), trim)
-		door_frame.position = Vector3(hx, 4.4, hz + 13.0)
-		for leaf: float in [-5.3, 5.3]:
-			var door := _box(site, Vector3(10.0, 7.6, 0.55), wall)
-			door.position = Vector3(hx + leaf, 4.2, hz + 13.05)
-		var door_light := _box(site, Vector3(18.0, 0.42, 0.28), _airport_window_mat)
-		door_light.position = Vector3(hx, 8.85, hz + 13.15)
-		door_light.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-	# 控制塔台：底座 + 塔柱 + 挑台 + 透光观测窗与四角框架 + 屋顶雷达天线
-	var tower_base := _box(site, Vector3(9.4, 2.4, 9.4), trim)
-	tower_base.position = Vector3(-470.0, 1.2, -70.0)
-	var tower := _box(site, Vector3(6.8, 16.0, 6.8), wall)
-	tower.position = Vector3(-470.0, 10.0, -70.0)
-	var collar := _box(site, Vector3(10.8, 1.0, 10.8), trim)
-	collar.position = Vector3(-470.0, 18.2, -70.0)
-	var cab_glow := _box(site, Vector3(9.3, 2.3, 9.3), _airport_window_mat)
-	cab_glow.position = Vector3(-470.0, 19.85, -70.0)
-	cab_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var cab_sill := _box(site, Vector3(9.8, 0.45, 9.8), trim)
-	cab_sill.position = Vector3(-470.0, 18.9, -70.0)
-	for sx: float in [-4.65, 4.65]:
-		for sz: float in [-4.65, 4.65]:
-			var mullion := _box(site, Vector3(0.48, 2.6, 0.48), trim)
-			mullion.position = Vector3(-470.0 + sx, 19.9, -70.0 + sz)
-	var cab_roof := _box(site, Vector3(11.0, 1.3, 11.0), roof)
-	cab_roof.position = Vector3(-470.0, 21.8, -70.0)
-	var radar_mast := _box(site, Vector3(0.4, 1.8, 0.4), trim)
-	radar_mast.position = Vector3(-472.5, 23.2, -72.0)
-	var radar_bar := _box(site, Vector3(2.8, 0.45, 0.4), wall)
-	radar_bar.position = Vector3(-472.5, 24.1, -72.0)
-	_add_tower_beacon(site, Vector3(-470.0, 22.8, -70.0))
-
-	# 储油罐（双卧式白罐）
-	var tank_mesh := CylinderMesh.new()
-	tank_mesh.top_radius = 2.4
-	tank_mesh.bottom_radius = 2.4
-	tank_mesh.height = 10.0
-	tank_mesh.radial_segments = 14
-	for tz: float in [-74.5, -81.5]:
-		var cradle := _box(site, Vector3(7.6, 1.4, 2.6), trim)
-		cradle.position = Vector3(-302.0, 0.7, tz)
-		var tank := MeshInstance3D.new()
-		tank.mesh = tank_mesh
-		tank.material_override = wall
-		tank.position = Vector3(-302.0, 3.2, tz)
-		tank.rotation.z = PI * 0.5
-		site.add_child(tank)
-
-	# 气象雷达罩与机坪高杆照明灯
-	var radome_base := _box(site, Vector3(5.2, 3.6, 5.2), trim)
-	radome_base.position = Vector3(-485.0, 1.8, -74.0)
-	var radome := MeshInstance3D.new()
-	var dome_mesh := SphereMesh.new()
-	dome_mesh.radius = 2.9
-	dome_mesh.height = 5.4
-	radome.mesh = dome_mesh
-	radome.material_override = wall
-	radome.position = Vector3(-485.0, 5.2, -74.0)
-	site.add_child(radome)
-
-	for lx: float in [-442.0, -386.0, -330.0]:
-		var light_pole := _box(site, Vector3(0.32, 11.5, 0.32), trim)
-		light_pole.position = Vector3(lx, 5.75, -63.5)
-		var lamp_head := _box(site, Vector3(1.8, 0.45, 0.9), _airport_window_mat)
-		lamp_head.position = Vector3(lx, 11.6, -63.0)
-		lamp_head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_add_airport_buildings(site, airport)
 
 	# 风向袋
-	var pole := _box(site, Vector3(0.3, 9.0, 0.3), wall)
+	var pole := _box(site, Vector3(0.3, 9.0, 0.3), AIRPORT_WALL)
 	pole.position = Vector3(-300.0, 4.5, 45.0)
 	var bag := Node3D.new()
 	bag.name = "Windsock"
@@ -614,34 +684,23 @@ func _add_airport(airport: Dictionary) -> Node3D:
 	sock.rotation.x = -PI * 0.5
 	bag.add_child(sock)
 
-	if not airport.supply:
-		return bag
-	var paint := StandardMaterial3D.new()
-	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	paint.albedo_color = airport.color
-	var half_length := TerrainData.SUPPLY_HALF_LENGTH
-	var half_width := TerrainData.RUNWAY_WIDTH * 0.5 - 4.0
-	for side in [-1.0, 1.0]:
-		var stripe := _box(site, Vector3(2.0 * half_length, 0.02, 1.2), paint)
-		stripe.position = Vector3(TerrainData.SUPPLY_OFFSET, y + 0.02, half_width * side)
-		var threshold := _box(site, Vector3(2.0, 0.02, half_width * 2.0), paint)
-		threshold.position = Vector3(TerrainData.SUPPLY_OFFSET + half_length * side, y + 0.02, 0.0)
 	return bag
 
 
 func _add_runway_lights(site: Node3D, elevation: float) -> void:
+	if _runway_light_mat == null:
+		_runway_light_mat = StandardMaterial3D.new()
+		_runway_light_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_runway_light_mat.albedo_color = Color(0.93, 0.96, 1.0)
+		_runway_light_mat.emission_enabled = true
+		_runway_light_mat.emission = Color(0.78, 0.87, 1.0)
+		_runway_light_mat.emission_energy_multiplier = 1.4
 	var lamp := SphereMesh.new()
 	lamp.radius = 0.21
 	lamp.height = 0.42
 	lamp.radial_segments = 8
 	lamp.rings = 4
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = Color(0.93, 0.96, 1.0)
-	material.emission_enabled = true
-	material.emission = Color(0.78, 0.87, 1.0)
-	material.emission_energy_multiplier = 1.4
-	lamp.material = material
+	lamp.material = _runway_light_mat
 
 	const PAIR_COUNT := 24
 	var lamps := MultiMesh.new()
@@ -661,7 +720,6 @@ func _add_runway_lights(site: Node3D, elevation: float) -> void:
 	lights.multimesh = lamps
 	lights.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	site.add_child(lights)
-	_runway_light_mat = material
 	_add_papi_units(site, elevation)
 
 
@@ -711,26 +769,22 @@ func _add_papi_units(site: Node3D, elevation: float) -> void:
 		})
 
 
-func _add_tower_beacon(site: Node3D, pos: Vector3) -> void:
-	if _tower_beacon_mat == null:
-		_tower_beacon_mat = StandardMaterial3D.new()
-		_tower_beacon_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_tower_beacon_mat.albedo_color = Color(1.0, 0.22, 0.14)
-		_tower_beacon_mat.emission_enabled = true
-		_tower_beacon_mat.emission = Color(1.0, 0.18, 0.12)
-		_tower_beacon_mat.emission_energy_multiplier = 2.6
-	var sm := SphereMesh.new()
-	sm.radius = 0.42
-	sm.height = 0.84
-	sm.radial_segments = 8
-	sm.rings = 4
-	var beacon := MeshInstance3D.new()
-	beacon.name = "TowerBeacon"
-	beacon.mesh = sm
-	beacon.material_override = _tower_beacon_mat
-	beacon.position = pos
-	beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	site.add_child(beacon)
+func _add_airport_buildings(site: Node3D, airport: Dictionary) -> void:
+	var buildings := AIRPORT_BUILDINGS.instantiate()
+	var roof: StandardMaterial3D = AIRPORT_ROOF.duplicate()
+	if not airport.supply:
+		roof.albedo_color = (airport.color as Color).darkened(0.46)
+
+	# 使用当前机场的屋顶配色，并让灯光共用地形管理的材质。
+	var materials := {
+		AIRPORT_ROOF: roof,
+		AIRPORT_WINDOW: _airport_window_mat,
+		AIRPORT_BEACON: _tower_beacon_mat,
+	}
+	for part: MeshInstance3D in buildings.find_children("*", "MeshInstance3D", true, false):
+		if materials.has(part.material_override):
+			part.material_override = materials[part.material_override]
+	site.add_child(buildings)
 
 
 func update_world_lighting(camera_pos: Vector3, daylight: float, delta: float) -> void:
@@ -744,12 +798,16 @@ func update_world_lighting(camera_pos: Vector3, daylight: float, delta: float) -
 		_tower_beacon_mat.emission_energy_multiplier = energy
 	if _airport_window_mat != null:
 		_airport_window_mat.emission_energy_multiplier = lerpf(0.08, 2.2, night)
-	if _lighthouse_rotor != null:
-		_lighthouse_rotor.rotation.y = fmod(_lighthouse_rotor.rotation.y + 0.45 * delta, TAU)
+	if _props != null:
+		_props.set_night(night)
+	if not _lighthouse_rotors.is_empty():
 		var beam_vis := smoothstep(0.12, 0.65, night)
-		_lighthouse_rotor.visible = beam_vis > 0.01
-		if _lighthouse_beam_mat != null and _lighthouse_rotor.visible:
+		var show_beam := beam_vis > 0.01
+		if _lighthouse_beam_mat != null and show_beam:
 			_lighthouse_beam_mat.albedo_color = Color(1.0, 0.88, 0.62, 0.24 * beam_vis)
+		for rotor: Node3D in _lighthouse_rotors:
+			rotor.rotation.y = fmod(rotor.rotation.y + 0.45 * delta, TAU)
+			rotor.visible = show_beam
 	_update_papi_lights(camera_pos, night)
 
 
@@ -781,11 +839,13 @@ func _update_papi_lights(camera_pos: Vector3, night: float) -> void:
 			mats[i].emission_energy_multiplier = active_energy
 
 
-func update_airport_weather(wind_at: Callable, wetness: float) -> void:
+func update_airport_weather(weather: Node) -> void:
 	for sock in _airport_windsocks:
-		sock.global_basis = _windsock_basis(wind_at.call(sock.global_position, 9.0))
-	for rw_mat in _runway_mats:
-		rw_mat.set_shader_parameter("wetness", wetness)
+		sock.global_basis = _windsock_basis(weather.wind_at(sock.global_position, 9.0))
+	for i in _runway_mats.size():
+		_runway_mats[i].set_shader_parameter("wetness", weather.airport_wetness(i))
+	if _props != null:
+		_props.road_material.set_shader_parameter("wetness", weather.surface_wetness)
 
 
 func bind_weather(weather: Node) -> void:
@@ -804,6 +864,8 @@ func bind_weather(weather: Node) -> void:
 		_shrub_mat.set_shader_parameter("cloud_coverage_tex", cloud_tex)
 	for rw_mat in _runway_mats:
 		rw_mat.set_shader_parameter("cloud_coverage_tex", cloud_tex)
+	if _props != null:
+		_props.road_material.set_shader_parameter("cloud_coverage_tex", cloud_tex)
 
 
 func update_weather_visuals(weather: Node, delta := 0.0) -> void:
@@ -814,8 +876,8 @@ func update_weather_visuals(weather: Node, delta := 0.0) -> void:
 	var sun_d: Vector3 = weather.get("sun_direction")
 	var sun_c: Color = weather.get("sun_color")
 	var day: float = weather.get("daylight")
-	var wet: float = weather.get("runway_wetness")
-	var rain: float = weather.get("rain_intensity")
+	var wet: float = weather.surface_wetness
+	var rain := minf(weather.global_rain_intensity, 1.0)
 	var wind3: Vector3 = weather.current_wind()
 	var wind2 := Vector2(wind3.x, wind3.z)
 	var wind_spd := wind2.length()
@@ -861,6 +923,12 @@ func update_weather_visuals(weather: Node, delta := 0.0) -> void:
 		rw_mat.set_shader_parameter("cloud_wind_offset", cloud_offset)
 		rw_mat.set_shader_parameter("cloud_cover", cloud_cov)
 		rw_mat.set_shader_parameter("sun_dir", sun_d)
+	if _props != null:
+		var road := _props.road_material
+		road.set_shader_parameter("cloud_wind_offset", cloud_offset)
+		road.set_shader_parameter("cloud_cover", cloud_cov)
+		road.set_shader_parameter("sun_dir", sun_d)
+		road.set_shader_parameter("wetness", wet)
 
 
 func _windsock_basis(wind: Vector3) -> Basis:
@@ -881,12 +949,7 @@ func _box(parent: Node3D, size: Vector3, mat: Material) -> MeshInstance3D:
 	return mi
 
 
-func _add_lighthouse() -> void:
-	var p := TerrainData.LIGHTHOUSE
-	var tower := Node3D.new()
-	tower.name = "云崖灯塔"
-	tower.position = Vector3(p.x, data.height_at(p.x, p.y) - 1.0, p.y)
-	add_child(tower)
+func _add_lighthouses() -> void:
 	var cream := StandardMaterial3D.new()
 	cream.albedo_color = Color("#e9e5d2")
 	var brick := StandardMaterial3D.new()
@@ -898,20 +961,6 @@ func _add_lighthouse() -> void:
 	lamp.emission_enabled = true
 	lamp.emission = Color("#ffad51")
 	lamp.emission_energy_multiplier = 2.1
-	_add_lighthouse_section(tower, 5.4, 4.4, 4.0, 1.0, iron)
-	for i in 4:
-		_add_lighthouse_section(tower, 4.2 - 0.32 * i, 3.88 - 0.32 * i, 5.0, 5.5 + 5.0 * i, cream if i % 2 == 0 else brick)
-	_add_lighthouse_section(tower, 3.9, 3.9, 1.2, 23.6, iron)
-	_add_lighthouse_section(tower, 2.1, 2.1, 3.1, 25.6, lamp)
-	_add_lighthouse_section(tower, 3.4, 0.25, 2.6, 28.3, iron)
-	_add_lighthouse_beams(tower, 25.6)
-
-
-func _add_lighthouse_beams(tower: Node3D, y: float) -> void:
-	_lighthouse_rotor = Node3D.new()
-	_lighthouse_rotor.name = "LighthouseRotor"
-	_lighthouse_rotor.position = Vector3(0.0, y, 0.0)
-	tower.add_child(_lighthouse_rotor)
 
 	var beam_len := 240.0
 	var r_near := 0.9
@@ -934,7 +983,7 @@ func _add_lighthouse_beams(tower: Node3D, y: float) -> void:
 		st.set_color(c_near); st.add_vertex(n0)
 		st.set_color(c_far); st.add_vertex(f0)
 		st.set_color(c_far); st.add_vertex(f1)
-	var mesh := st.commit()
+	var beam_mesh := st.commit()
 
 	_lighthouse_beam_mat = StandardMaterial3D.new()
 	_lighthouse_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -944,6 +993,32 @@ func _add_lighthouse_beams(tower: Node3D, y: float) -> void:
 	_lighthouse_beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_lighthouse_beam_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 
+	_lighthouse_rotors.clear()
+	for idx in TerrainData.LIGHTHOUSES.size():
+		var lh: Dictionary = TerrainData.LIGHTHOUSES[idx]
+		var p: Vector2 = lh.pos
+		var tower := Node3D.new()
+		tower.name = lh.name
+		tower.position = Vector3(p.x, data.height_at(p.x, p.y) - 1.0, p.y)
+		add_child(tower)
+		_add_lighthouse_section(tower, 5.4, 4.4, 4.0, 1.0, iron)
+		for i in 4:
+			_add_lighthouse_section(tower, 4.2 - 0.32 * i, 3.88 - 0.32 * i, 5.0, 5.5 + 5.0 * i, cream if i % 2 == 0 else brick)
+		_add_lighthouse_section(tower, 3.9, 3.9, 1.2, 23.6, iron)
+		_add_lighthouse_section(tower, 2.1, 2.1, 3.1, 25.6, lamp)
+		_add_lighthouse_section(tower, 3.4, 0.25, 2.6, 28.3, iron)
+		var rotor := _add_lighthouse_beams(tower, 25.6, beam_mesh)
+		rotor.rotation.y = idx * 1.3
+		_lighthouse_rotors.append(rotor)
+	if not _lighthouse_rotors.is_empty():
+		_lighthouse_rotor = _lighthouse_rotors[0]
+
+
+func _add_lighthouse_beams(tower: Node3D, y: float, mesh: ArrayMesh) -> Node3D:
+	var rotor := Node3D.new()
+	rotor.name = "LighthouseRotor"
+	rotor.position = Vector3(0.0, y, 0.0)
+	tower.add_child(rotor)
 	for dir: float in [-1.0, 1.0]:
 		var beam := MeshInstance3D.new()
 		beam.mesh = mesh
@@ -951,7 +1026,8 @@ func _add_lighthouse_beams(tower: Node3D, y: float) -> void:
 		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if dir < 0.0:
 			beam.rotation.y = PI
-		_lighthouse_rotor.add_child(beam)
+		rotor.add_child(beam)
+	return rotor
 
 
 func _add_lighthouse_section(tower: Node3D, bottom: float, top: float, height: float, y: float, material: Material) -> void:

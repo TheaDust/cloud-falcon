@@ -1,11 +1,13 @@
 extends Node3D
 ## 飞行相机：追尾视角（默认）与座舱视角，按 C 切换。
 ## 追尾视角以航迹方向为主、机身方向为辅，地平线始终保持水平（坡度只体现在飞机上）；
-## 中键观察时可转动镜头。坠毁后镜头绕残骸缓慢环绕。
+## 追尾视角下中键可绕飞机自由旋转、不限角度；座舱视角的中键观察仍限制在座舱视野内。
+## 坠毁后镜头绕残骸缓慢环绕。
 
 const Aircraft := preload("res://scripts/aircraft/aircraft.gd")
 const Cockpit := preload("res://scripts/aircraft/cockpit.gd")
 const COCKPIT_FOV := 82.0
+const BOMBER_COCKPIT_FOV := 87.0
 const LOOK_YAW_LIMIT := PI * 0.5
 const LOOK_PITCH_LIMIT := PI / 6.0
 const LOOK_SENSITIVITY := 0.0035
@@ -13,6 +15,7 @@ const LOOK_SENSITIVITY := 0.0035
 enum Mode { CHASE, COCKPIT }
 
 var aircraft: Aircraft
+var cockpit: Cockpit
 var flight_input: Node
 var mode := Mode.CHASE
 var camera: Camera3D
@@ -52,8 +55,15 @@ func toggle_mode() -> void:
 
 
 func move_view(relative: Vector2) -> void:
-	look_yaw = clampf(look_yaw + relative.x * LOOK_SENSITIVITY, -LOOK_YAW_LIMIT, LOOK_YAW_LIMIT)
-	look_pitch = clampf(look_pitch - relative.y * LOOK_SENSITIVITY, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT)
+	var yaw := relative.x * LOOK_SENSITIVITY
+	var pitch := -relative.y * LOOK_SENSITIVITY
+	if mode == Mode.COCKPIT:
+		look_yaw = clampf(look_yaw + yaw, -LOOK_YAW_LIMIT, LOOK_YAW_LIMIT)
+		look_pitch = clampf(look_pitch + pitch, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT)
+	else:
+		# 追尾视角绕飞机自由环绕，水平与垂直方向都不设角度上限。
+		look_yaw = wrapf(look_yaw + yaw, -PI, PI)
+		look_pitch = wrapf(look_pitch + pitch, -PI, PI)
 
 
 ## 瞬移后调用：下一帧直接对齐，不做平滑
@@ -137,17 +147,28 @@ func _process(delta: float) -> void:
 			_up = up_target
 		else:
 			_up = _follow_direction(_up, up_target, 1.0 - exp(-delta * 5.0))
-	var look_dir := (_dir + _up * tan(look_pitch)).normalized()
 	var wake: float = aircraft.terrain.water_wake_strength
 	var dist := lerpf(12.0, 15.0, smoothstep(30.0, 90.0, speed)) + wake * 16.0
 	var height := lerpf(2.3, 2.8, smoothstep(30.0, 90.0, speed))
-	var orbit_basis := Basis(Vector3.UP, -look_yaw)
-	var orbit_up := orbit_basis * _up
-	camera.global_position = origin + orbit_basis * (_up * height - _dir * dist)
-	camera.look_at(origin + orbit_basis * (look_dir * 60.0) + orbit_up * (3.5 - wake * 4.5), orbit_up)
+	var offset := _up * height - _dir * dist
+	var orbit := _orbit_rotation()
+	var look := _dir * 60.0 + _up * (3.5 - wake * 4.5) - offset
+	camera.global_transform = Transform3D(
+		Basis(orbit) * Basis.looking_at(look, _up),
+		origin + orbit * offset,
+	)
 	var target_fov := 66.0 + 12.0 * smoothstep(45.0, 92.0, speed)
 	camera.fov = target_fov if _snap else lerpf(camera.fov, target_fov, 1.0 - exp(-delta * 2.5))
 	_snap = false
+
+
+func _orbit_rotation() -> Quaternion:
+	var yaw_rot := Quaternion(Vector3.UP, -look_yaw)
+	var right := _dir.cross(_up)
+	if right.length_squared() < 0.0001:
+		right = Vector3.RIGHT
+	right = yaw_rot * right.normalized()
+	return (Quaternion(right, look_pitch) * yaw_rot).normalized()
 
 
 static func _follow_direction(current: Vector3, target: Vector3, weight: float) -> Vector3:
@@ -158,16 +179,19 @@ static func _follow_direction(current: Vector3, target: Vector3, weight: float) 
 
 
 func _update_cockpit_camera(xf: Transform3D, delta: float, bump: float) -> void:
+	var bomber_view := cockpit.wide_flight_deck
+	var attitude_response := 8.5 if bomber_view else 15.0
+	var max_lag := 0.045 if bomber_view else 0.025
 	var target := xf.basis.orthonormalized().get_rotation_quaternion()
-	_cockpit_look = target if _snap else _cockpit_look.slerp(target, 1.0 - exp(-delta * 15.0))
-	# 保留真实坡度和俯仰，转动再快也不会使观察方向偏离座舱太多。
+	_cockpit_look = target if _snap else _cockpit_look.slerp(target, 1.0 - exp(-delta * attitude_response))
+	# 保留飞机的倾斜和俯仰，同时限制相机相对座舱的角度偏移。
 	var lag := _cockpit_look.angle_to(target)
-	if lag > 0.025:
-		_cockpit_look = target.slerp(_cockpit_look, 0.025 / lag)
+	if lag > max_lag:
+		_cockpit_look = target.slerp(_cockpit_look, max_lag / lag)
 	camera.h_offset = 0.0
 	camera.v_offset = 0.0
 	camera.near = 0.12
-	camera.fov = COCKPIT_FOV
+	camera.fov = BOMBER_COCKPIT_FOV if bomber_view else COCKPIT_FOV
 	var panel_active: bool = flight_input != null and bool(flight_input.panel_pointer_active)
 	var head_target := Vector3.ZERO
 	if not panel_active and not aircraft.on_ground:
@@ -177,11 +201,15 @@ func _update_cockpit_camera(xf: Transform3D, delta: float, bump: float) -> void:
 		head_target = Vector3(head_x, head_y, head_z)
 	if not panel_active:
 		head_target.y -= bump * 0.5
-	_head_offset = head_target if _snap else _head_offset.lerp(head_target, 1.0 - exp(-delta * 10.0))
+	if bomber_view:
+		head_target *= 0.25
+	var head_response := 5.5 if bomber_view else 10.0
+	_head_offset = head_target if _snap else _head_offset.lerp(head_target, 1.0 - exp(-delta * head_response))
 	var view_angles := Vector2(look_yaw, look_pitch)
 	_cockpit_view_angles = view_angles if _snap else _cockpit_view_angles.lerp(view_angles, 1.0 - exp(-delta * 18.0))
-	var view := Basis(Vector3.UP, -_cockpit_view_angles.x) * Basis(Vector3.RIGHT, _cockpit_view_angles.y - 0.10)
-	camera.global_transform = Transform3D(Basis(_cockpit_look) * view, xf * (Cockpit.EYE + _head_offset))
+	var neutral_pitch := -0.055 if bomber_view else -0.10
+	var view := Basis(Vector3.UP, -_cockpit_view_angles.x) * Basis(Vector3.RIGHT, _cockpit_view_angles.y + neutral_pitch)
+	camera.global_transform = Transform3D(Basis(_cockpit_look) * view, xf * (cockpit.eye_position() + _head_offset))
 	_snap = false
 
 

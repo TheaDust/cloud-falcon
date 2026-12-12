@@ -4,6 +4,7 @@ extends Node3D
 ## 机身与翼面由截面放样生成；起落架随压缩量伸缩，螺旋桨随发动机转速旋转。
 
 const MeshBuilder := preload("res://scripts/util/mesh_builder.gd")
+const Details := preload("res://scripts/aircraft/model_details.gd")
 const Aircraft := preload("res://scripts/aircraft/aircraft.gd")
 const WeaponModel := preload("res://scripts/aircraft/weapon_model.gd")
 const ExteriorCockpit := preload("res://scripts/aircraft/exterior_cockpit.gd")
@@ -17,6 +18,7 @@ const COWL_FRONT := Aircraft.PROP_CENTER.z + 0.14
 const COCKPIT_FRONT := -1.04
 const COCKPIT_REAR := 2.05
 const SILL_VERTEX := 4
+const FLASH_DURATION := 0.045
 const GUN_MOUNTS := [Vector3(-1.97, -0.52, -0.12), Vector3(1.97, -0.52, -0.12)]
 const GUIDED_MOUNTS := [Vector3(-2.66, -0.46, -0.08), Vector3(2.66, -0.46, -0.08), Vector3(0.0, -0.81, 0.24)]
 
@@ -67,7 +69,6 @@ var _vortex_right: CPUParticles3D
 var _damage_smoke: CPUParticles3D
 var _damage_fire: CPUParticles3D
 var _muzzle_flashes: Array[MeshInstance3D] = []
-var _muzzle_flash_mat: StandardMaterial3D
 var _muzzle_flash_t := 0.0
 var _gear_nodes: Array[Node3D] = []
 var _struts: Array[MeshInstance3D] = []
@@ -119,10 +120,13 @@ func _ready() -> void:
 	_canopy.paint = body.surface_get_material(0)
 	_canopy.visible = not hide_canopy
 	add_child(_canopy)
+	_build_cabin_shell()
 	_build_prop()
 	_build_gear()
 	_build_armament()
-	_build_lights()
+	_nav_lights = Details.navigation_lights(Vector3(4.0, -0.03, -0.05), Vector3(0, 0.22, 4.36), 0.05)
+	_nav_lights.visible = nav_lights_on
+	add_child(_nav_lights)
 	if Engine.is_editor_hint():
 		_update_gear()
 		set_process(false)
@@ -200,6 +204,50 @@ func _build_fuselage(st: SurfaceTool, nose_only := false) -> void:
 	MeshBuilder.strip(st, opening, cols.slice(opening_start, opening_end + 1), false, false, false)
 	MeshBuilder.strip(st, rows.slice(opening_end), cols.slice(opening_end), true, false, true)
 	_build_fuselage_stripes(st, stripe_rows)
+	_build_airframe_details(rows, spec)
+
+
+func _build_airframe_details(rows: Array, spec: Array) -> void:
+	var skin := Details.new()
+	# 发动机罩环缝、沿接缝的快卸钉和散热百叶。
+	for i in [2, 4, 14]:
+		skin.panel_joint(rows[i], Vector3(0, spec[i][3], spec[i][0]), 0.012, Details.ALLOY)
+	for side: float in [-1.0, 1.0]:
+		for i in 5:
+			var edge := Vector3(side * (0.348 + i * 0.010), 0.077 - i * 0.019, -2.43 + i * 0.108)
+			skin.rod(edge + Vector3.UP * 0.029, edge + Vector3(0, -0.028, 0.015), 0.008, Details.ALLOY)
+		# 翼根防滑踏条与后缘铰链。
+		for i in 6:
+			skin.plate(Vector3(side * 0.623, -0.198 - i * 0.0038 - i * i * 0.00085, -0.32 + i * 0.081),
+				Vector3(0.146, 0.063, 0.013), Details.GRAPHITE, Basis(Vector3.RIGHT, -PI * 0.5 + 0.05 + i * 0.02))
+		for x: float in [0.61, 1.49, 2.02, 3.52]:
+			var t := maxf(0, (x - 1.70) / 2.30)
+			var hinge := Vector3(side * x, -0.30 + 0.26 * t, 0.52 - 0.124 * t)
+			skin.rod(hinge - Vector3.RIGHT * 0.048, hinge + Vector3.RIGHT * 0.048, 0.019, Details.GRAPHITE)
+		var light := Vector3(side * 3.99, -0.04, -0.05)
+		skin.rod(light - Vector3.BACK * 0.15, light + Vector3.BACK * 0.18, 0.046, Details.GRAPHITE)
+	_mount(self, "CowlingAndWingHardware", skin.mesh(), Vector3.ZERO)
+
+
+func _build_cabin_shell() -> void:
+	var cabin := Details.new()
+	cabin.plate(Vector3(0, 0.46, 0.06), Vector3(0.79, 1.72, 0.11), Details.INK, Basis(Vector3.RIGHT, -PI * 0.5))
+	cabin.plate(Vector3(0, 0.63, -0.55), Vector3(0.71, 0.235, 0.24), Details.GRAPHITE)
+	cabin.cockpit_shell(0, 0.51, 0.61, 1.0)
+	for side: float in [-1.0, 1.0]:
+		for i in range(_cockpit_sill.size() - 1):
+			var offset := Vector3(side * 0.005, -0.037, 0)
+			var mirror := Vector3(side, 1, 1)
+			var a := _cockpit_sill[i] * mirror + offset
+			var b := _cockpit_sill[i + 1] * mirror + offset
+			cabin.rod(a, b, 0.011, TRIM)
+			for t: float in [0.2, 0.5, 0.8]:
+				var point := a.lerp(b, t) + Vector3.DOWN * 0.032
+				cabin.rod(point, point + Vector3.RIGHT * side * 0.042, 0.009, Details.ALLOY)
+		var handle := Vector3(side * 0.454, 0.405, 0.48)
+		cabin.plate(handle, Vector3(0.19, 0.064, 0.041), Details.GRAPHITE, Basis(Vector3.UP, side * PI * 0.5))
+		cabin.rod(handle + Vector3(side * 0.026, 0, -0.065), handle + Vector3(side * 0.026, 0, 0.065), 0.012, Details.ALLOY)
+	_mount(_canopy, "CabinAndSill", cabin.mesh(), Vector3.ZERO)
 
 
 func _build_fuselage_stripes(st: SurfaceTool, body_rows: Array) -> void:
@@ -221,6 +269,7 @@ func _build_fuselage_stripes(st: SurfaceTool, body_rows: Array) -> void:
 
 
 func _build_wings(st: SurfaceTool) -> void:
+	var panels := Details.new()
 	for side: float in [-1.0, 1.0]:
 		var root_le := Vector3(side * 1.70, -0.30, -0.80)
 		var tip_le := Vector3(side * 4.00, -0.04, -0.42)
@@ -242,7 +291,8 @@ func _build_wings(st: SurfaceTool) -> void:
 			var control_le := hinge.lerp(tip_hinge, span) - hinge + Vector3(0, 0, 0.012)
 			control_le.x -= side * 0.02 * (2.0 * span - 1.0)
 			aileron.append({"le": control_le, "chord": chord * 0.20 - 0.012, "t": 0.19, "c": color})
-		MeshBuilder.wing(st, main_wing, Vector3.UP, side > 0.0, 18)
+		var upper := MeshBuilder.wing(st, main_wing, Vector3.UP, side > 0.0, 18)
+		panels.wing_panels(upper, false)
 		var control := SurfaceTool.new()
 		control.begin(Mesh.PRIMITIVE_TRIANGLES)
 		MeshBuilder.wing(control, aileron, Vector3.UP, side > 0.0)
@@ -252,6 +302,7 @@ func _build_wings(st: SurfaceTool) -> void:
 		surface.material_override = _paint_material()
 		_ailerons.append(surface)
 		_aileron_axes.append((tip_hinge - hinge).normalized())
+	_mount(self, "WingPanels", panels.mesh(), Vector3.ZERO)
 
 
 func _build_wing_markings() -> void:
@@ -295,14 +346,28 @@ func _build_flaps() -> void:
 
 
 func _build_tail(st: SurfaceTool) -> void:
+	var hardware := Details.new()
 	for side: float in [-1.0, 1.0]:
 		var stab := [
 			{"le": Vector3(side * 0.10, 0.14, 3.30), "chord": 0.85, "t": 0.10, "c": WHITE},
 			{"le": Vector3(side * 1.15, 0.14, 3.56), "chord": 0.62, "t": 0.10, "c": WHITE},
 			{"le": Vector3(side * 1.15, 0.14, 3.56), "chord": 0.62, "t": 0.10, "c": ACCENT},
-			{"le": Vector3(side * 1.45, 0.14, 3.64), "chord": 0.52, "t": 0.10, "c": ACCENT},
+			{"le": Vector3(side * 1.39, 0.14, 3.64), "chord": 0.52, "t": 0.10, "c": ACCENT},
+			{"le": Vector3(side * 1.46, 0.14, 3.71), "chord": 0.40, "t": 0.09, "c": ACCENT},
+			{"le": Vector3(side * 1.49, 0.14, 3.80), "chord": 0.20, "t": 0.08, "c": ACCENT},
 		]
-		MeshBuilder.wing(st, stab, Vector3.UP, side > 0.0)
+		hardware.tail_hinge(MeshBuilder.wing(st, stab, Vector3.UP, side > 0.0), Vector3.UP, side)
+		var id_label := Label3D.new()
+		id_label.text = aircraft_number
+		id_label.font_size = 72
+		id_label.pixel_size = 0.0041
+		id_label.modulate = WHITE
+		id_label.outline_size = 0
+		id_label.shaded = true
+		id_label.double_sided = false
+		id_label.position = Vector3(side * 0.055, 0.735, 3.81)
+		id_label.rotation.y = side * PI * 0.5
+		add_child(id_label)
 	var fin := [
 		{"le": Vector3(0.0, 0.18, 3.10), "chord": 1.20, "t": 0.10, "c": ACCENT},
 		{"le": Vector3(0.0, 1.05, 3.60), "chord": 0.72, "t": 0.10, "c": ACCENT},
@@ -312,7 +377,13 @@ func _build_tail(st: SurfaceTool) -> void:
 		{"le": Vector3(0.0, 1.43, 3.81), "chord": 0.48, "t": 0.10, "c": DARK},
 		{"le": Vector3(0.0, 1.46, 3.87), "chord": 0.37, "t": 0.10, "c": DARK},
 	]
-	MeshBuilder.wing(st, fin, Vector3.RIGHT, false)
+	var upper := MeshBuilder.wing(st, fin, Vector3.RIGHT, false)
+	hardware.tail_hinge(upper, Vector3.RIGHT, -1)
+	var other := []
+	for row: PackedVector3Array in upper:
+		other.append(Transform3D.FLIP_X * row)
+	hardware.tail_hinge(other, Vector3.LEFT, 1)
+	_mount(self, "TailDetails", hardware.mesh(), Vector3.ZERO)
 
 
 func _build_spinner(st: SurfaceTool) -> void:
@@ -503,8 +574,8 @@ func _build_gear() -> void:
 	var rows := []
 	var cols := []
 	for s: Array in spec:
-		rows.append(MeshBuilder.ring(Vector3(0.0, s[3], s[0]), s[1], s[2], 12, 2.0))
-		cols.append(WHITE)
+		rows.append(MeshBuilder.ring(Vector3(0.0, s[3], s[0]), s[1], s[2], 24, 2.0))
+		cols.append(ACCENT if s[0] <= -0.34 else WHITE)
 	MeshBuilder.strip(st, rows, cols, true, true, true, false, 0)
 	st.generate_normals()
 	var pant_mesh := st.commit()
@@ -570,35 +641,6 @@ func _build_gear() -> void:
 		_mount(strut, "Sleeve", sleeve, Vector3.UP * 0.22).material_override = hub_mat
 		_struts.append(strut)
 	_update_gear()
-
-
-func _build_lights() -> void:
-	_nav_lights = Node3D.new()
-	_nav_lights.name = "NavigationLights"
-	_nav_lights.visible = nav_lights_on
-	add_child(_nav_lights)
-	var defs := [
-		[Vector3(-4.0, -0.03, -0.05), Color(1.0, 0.12, 0.08)],
-		[Vector3(4.0, -0.03, -0.05), Color(0.10, 1.0, 0.25)],
-		[Vector3(0.0, 0.22, 4.36), Color(1.0, 1.0, 1.0)],
-	]
-	for d: Array in defs:
-		var mi := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 0.05
-		sm.height = 0.10
-		sm.radial_segments = 8
-		sm.rings = 4
-		mi.mesh = sm
-		var m := StandardMaterial3D.new()
-		m.albedo_color = d[1]
-		m.emission_enabled = true
-		m.emission = d[1]
-		m.emission_energy_multiplier = 3.0
-		mi.material_override = m
-		mi.position = d[0]
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_nav_lights.add_child(mi)
 
 
 func _build_smoke() -> void:
@@ -720,36 +762,27 @@ func _build_immersion_fx() -> void:
 	add_child(_damage_fire)
 
 	# 机炮枪口火光
-	_muzzle_flash_mat = StandardMaterial3D.new()
-	_muzzle_flash_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_muzzle_flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_muzzle_flash_mat.albedo_color = Color(1.0, 0.86, 0.62, 0.9)
-	_muzzle_flash_mat.emission_enabled = true
-	_muzzle_flash_mat.emission = Color(1.0, 0.86, 0.62)
-	_muzzle_flash_mat.emission_energy_multiplier = 3.2
-	var cone := CylinderMesh.new()
-	cone.top_radius = 0.015
-	cone.bottom_radius = 0.11
-	cone.height = 0.56
-	cone.radial_segments = 8
+	var flare := WeaponModel.light_streak(true)
 	for mount: Vector3 in GUN_MOUNTS:
-		var flash := MeshInstance3D.new()
-		flash.mesh = cone
-		flash.material_override = _muzzle_flash_mat
-		flash.position = mount + WeaponModel.GUN_MUZZLE + Vector3(0.0, 0.0, -0.26)
-		flash.rotation.x = -PI * 0.5
+		var flash := _mount(self, "Flash%d" % _muzzle_flashes.size(), flare, mount + WeaponModel.GUN_MUZZLE)
+		flash.rotation.y = PI
 		flash.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		flash.visible = false
-		add_child(flash)
+		var bounce := OmniLight3D.new()
+		bounce.name = "Glow"
+		bounce.light_color = Color("#ffad59")
+		bounce.omni_range = 2.6
+		bounce.position.z = 0.4
+		flash.add_child(bounce)
 		_muzzle_flashes.append(flash)
 
 
-func flash_guns(color := Color("#ffdca0")) -> void:
-	_muzzle_flash_t = 0.045
-	if _muzzle_flash_mat != null:
-		_muzzle_flash_mat.albedo_color = Color(color, 0.92)
-		_muzzle_flash_mat.emission = color
+func flash_guns() -> void:
+	_muzzle_flash_t = FLASH_DURATION
 	for flash in _muzzle_flashes:
+		flash.scale = Vector3(0.15, 0.15, 0.56)
+		flash.transparency = 0.0
+		flash.get_node("Glow").light_energy = 2.6
 		flash.visible = true
 
 
@@ -798,11 +831,15 @@ func _process(delta: float) -> void:
 		_vortex_left.emitting = high_g_vortex
 	if _vortex_right != null:
 		_vortex_right.emitting = high_g_vortex
-	if _muzzle_flash_t > 0.0:
+	# 先渲染当前强度再计时，避免低帧率下整次闪光被跳过。
+	if _muzzle_flashes[0].visible:
+		for flash in _muzzle_flashes:
+			flash.visible = _muzzle_flash_t > 0.0
+			flash.transparency = 1.0 - _muzzle_flash_t / FLASH_DURATION
+			var intensity := 1.0 - flash.transparency
+			flash.get_node("Glow").light_energy = 2.6 * intensity * intensity
+			flash.scale.z = 0.12 + 0.44 * intensity
 		_muzzle_flash_t = maxf(0.0, _muzzle_flash_t - delta)
-		if _muzzle_flash_t == 0.0:
-			for flash in _muzzle_flashes:
-				flash.visible = false
 	_prop_angle = fmod(_prop_angle + Aircraft.PROP_OMEGA * rpm * delta, TAU)
 	_prop_pivot.rotation.z = -_prop_angle
 	var blur := smoothstep(0.10, 0.42, rpm)
